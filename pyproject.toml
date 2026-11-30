@@ -1,0 +1,11 @@
+[project]
+name = "probabilistic-weather-forecasting"
+version = "0.1.0"
+description = "Probabilistic NYC temperature forecasting and prediction-market analysis."
+requires-python = ">=3.11"
+readme = "README.md"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
