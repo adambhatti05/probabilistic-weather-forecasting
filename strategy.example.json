@@ -1,0 +1,17 @@
+{
+  "_comment": "Copy to strategy.local.json (git-ignored) and edit. Values here are neutral examples, not the team's.",
+  "bankroll": 1000.0,
+  "max_stake": 200.0,
+  "total_bets": 5,
+  "min_stake": 20.0,
+  "forced_edge_tolerance": 0.02,
+  "kelly_fraction": 0.25,
+  "min_edge": 0.05,
+  "market_weight": 0.5,
+  "min_win_prob": 0.0,
+  "min_price": 0.05,
+  "max_price": 0.95,
+  "max_spread": 0.1,
+  "fee_rate": 0.0,
+  "decision": "D-1 16:00"
+}

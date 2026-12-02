@@ -231,3 +231,8 @@ data/raw/*
 !data/raw/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+
+# Private betting material: never commit (public repo, course rule)
+bets/
+strategy.local.json
+reports/

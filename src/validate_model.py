@@ -42,7 +42,7 @@ from src.build_dataset import load_observed, load_pairs
 from src.climatology import climatology_distribution
 from src.config import BASELINE_FORECAST_STD_F, PROCESSED_DATA_DIR, STANDARD_UTC_OFFSET_HOURS
 from src.error_model import ForecastErrorModel, select_training
-from src.probability_model import HighDistribution, bin_probabilities, default_bins
+from src.probability_model import HighDistribution, bin_probabilities, bins_partition_integers, default_bins
 
 FITTED_SPECS = {
     "normal_const": {"family": "normal", "use_spread": False},
@@ -65,7 +65,7 @@ def bins_for_day(target_date, center_f: float, markets: pd.DataFrame | None) -> 
     """Real Kalshi strikes when we have them, otherwise a Kalshi-style layout."""
     if markets is not None and len(markets):
         day = markets[markets["target_date"] == target_date]
-        if len(day) >= 2:
+        if bins_partition_integers(day):  # a few archived events are incomplete
             return day[["low_f", "high_f", "label"]].sort_values("low_f").reset_index(drop=True), "kalshi"
     return default_bins(center_f), "synthetic"
 
@@ -182,7 +182,9 @@ def main(argv=None):
     months = COLD_SEASON if args.months == "cold" else None if args.months == "all" else tuple(int(m) for m in args.months.split(","))
     processed = Path(PROCESSED_DATA_DIR)
     pairs, observed = load_pairs(), load_observed()
-    markets_path = processed / "kalshi_markets.csv"
+    # Prefer the full market history (src.kalshi_history) so every day is scored on its real Kalshi strikes.
+    history_path, live_path = processed / "kalshi_markets_history.csv", processed / "kalshi_markets.csv"
+    markets_path = history_path if history_path.exists() else live_path
     markets = pd.read_csv(markets_path, parse_dates=["target_date"]) if markets_path.exists() else None
 
     scores = rolling_validation(pairs, observed, args.start, args.end, tuple(int(x) for x in args.leads.split(",")),

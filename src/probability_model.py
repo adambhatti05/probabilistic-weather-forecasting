@@ -170,6 +170,15 @@ def mix(distributions: list[HighDistribution], weights) -> HighDistribution:
 # --------------------------------------------------------------------------- #
 # Contract bins
 # --------------------------------------------------------------------------- #
+def bins_partition_integers(bins: pd.DataFrame) -> bool:
+    """True when the bins cover every integer exactly once (open tails, no gaps)."""
+    ordered = bins.sort_values("low_f")
+    lows = ordered["low_f"].to_numpy(dtype=float)
+    highs = ordered["high_f"].to_numpy(dtype=float)
+    return bool(len(ordered) >= 2 and not (highs < lows).any() and np.isneginf(lows[0]) and np.isposinf(highs[-1])
+                and np.allclose(lows[1:], highs[:-1] + 1))
+
+
 def bin_probabilities(distribution: HighDistribution, bins: pd.DataFrame) -> pd.DataFrame:
     """Model probability for each contract bin.
 
@@ -185,7 +194,7 @@ def bin_probabilities(distribution: HighDistribution, bins: pd.DataFrame) -> pd.
     highs = ordered["high_f"].to_numpy(dtype=float)
     if (highs < lows).any():
         raise ValueError("Each bin needs low_f <= high_f")
-    if not np.isneginf(lows[0]) or not np.isposinf(highs[-1]) or not np.allclose(lows[1:], highs[:-1] + 1):
+    if not bins_partition_integers(ordered):
         raise ValueError("Bins must partition the integers: open tails, no gaps, no overlaps")
     out = ordered.copy()
     out["model_prob"] = [distribution.prob_between(lo, hi) for lo, hi in zip(lows, highs)]

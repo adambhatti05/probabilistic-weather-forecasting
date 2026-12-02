@@ -32,6 +32,20 @@ MOS_MODELS = tuple(os.getenv("MOS_MODELS", "NBS,GFS").split(","))
 
 # --- Market ------------------------------------------------------------------
 KALSHI_SERIES_TICKER = os.getenv("KALSHI_SERIES_TICKER", "KXHIGHNY")
+# Part of the event page address: kalshi.com/markets/<series>/<slug>/<event>
+KALSHI_EVENT_SLUG = os.getenv("KALSHI_EVENT_SLUG", "highest-temperature-in-nyc")
+
+# --- Course betting window -----------------------------------------------------
+# Bets are emailed between BET_WINDOW_START and BET_WINDOW_END (Eastern time),
+# and the event must be settled before the window ends. A day's high settles
+# the next morning, so the last target day is the day before the window ends.
+BET_WINDOW_START = os.getenv("BET_WINDOW_START", "2026-12-07")
+BET_WINDOW_END = os.getenv("BET_WINDOW_END", "2026-12-21")
+LAST_TARGET_DATE = os.getenv("LAST_TARGET_DATE", "2026-12-20")
+# Bet log, email drafts and rehearsal files. Git-ignored: never public.
+BETS_DIR = os.getenv("BETS_DIR", "bets")
+BET_EMAIL_TO = os.getenv("BET_EMAIL_TO", "")
+TEAM_NAME = os.getenv("TEAM_NAME", "")
 
 # --- HTTP --------------------------------------------------------------------
 NWS_USER_AGENT = os.getenv("NWS_USER_AGENT", "ProbabilisticWeatherForecasting/0.1 (research project)")

@@ -37,11 +37,14 @@ def _session(session=None):
     return client
 
 
-def get_with_retry(url, params=None, session=None, timeout=90, max_tries=7, base_delay=4.0, sleep=time.sleep):
+def get_with_retry(url, params=None, session=None, timeout=90, max_tries=7, base_delay=4.0, sleep=time.sleep,
+                   backoff=2.0):
     """GET with exponential backoff on rate limits (429) and server errors.
 
     IEM and Kalshi both throttle anonymous clients, so every bulk download in
-    this module goes through here.
+    this module goes through here. The wait after attempt ``n`` is
+    ``base_delay * backoff**n`` (capped at two minutes); ``backoff=1`` gives a
+    constant wait, which suits Kalshi's short rate-limit window.
     """
     client = _session(session)
     last_error = None
@@ -59,7 +62,7 @@ def get_with_retry(url, params=None, session=None, timeout=90, max_tries=7, base
             if retry_after.isdigit():
                 sleep(min(float(retry_after), 120.0))
                 continue
-        sleep(min(base_delay * 2**attempt, 120.0))
+        sleep(min(base_delay * backoff**attempt, 120.0))
     raise RuntimeError(f"Giving up on {url} after {max_tries} attempts: {last_error}")
 
 
@@ -365,6 +368,22 @@ def append_forecast_snapshot(forecast: pd.DataFrame, log_path, source: str, retr
     return stamped
 
 
+def fetch_observed_max_so_far(station: str, target_date, utc_offset_hours: int = STANDARD_UTC_OFFSET_HOURS, session=None):
+    """Highest temperature (deg F) reported so far on a climate day, or None.
+
+    Reads the station's routine observations from the NWS API. These are
+    roughly hourly and in tenths of a degree C, so the result can sit a degree
+    below the high the climate report will show; treat it as a lower bound.
+    """
+    start = pd.Timestamp(target_date).normalize() - pd.Timedelta(hours=utc_offset_hours)
+    end = start + pd.Timedelta(days=1)
+    response = get_with_retry(f"https://api.weather.gov/stations/{station}/observations",
+                              {"start": f"{start:%Y-%m-%dT%H:%M:%SZ}", "end": f"{end:%Y-%m-%dT%H:%M:%SZ}"}, session, max_tries=3)
+    temps = [f["properties"]["temperature"]["value"] for f in response.json().get("features", [])
+             if f.get("properties", {}).get("temperature", {}).get("value") is not None]
+    return max(temps) * 9 / 5 + 32 if temps else None
+
+
 # --------------------------------------------------------------------------- #
 # Kalshi public market data (no account or key needed)
 # --------------------------------------------------------------------------- #
@@ -372,6 +391,7 @@ KALSHI_MARKET_COLUMNS = [
     "event_ticker", "target_date", "ticker", "strike_type", "floor_strike", "cap_strike",
     "low_f", "high_f", "label", "status", "result", "expiration_value",
     "yes_bid", "yes_ask", "last_price", "volume", "open_time", "close_time",
+    "yes_bid_size", "yes_ask_size", "title", "rules_primary",
 ]
 
 
@@ -422,6 +442,10 @@ def parse_kalshi_markets(markets: list[dict]) -> pd.DataFrame:
                 "volume": _number(m.get("volume_fp")),
                 "open_time": m.get("open_time"),
                 "close_time": m.get("close_time"),
+                "yes_bid_size": _number(m.get("yes_bid_size_fp")),
+                "yes_ask_size": _number(m.get("yes_ask_size_fp")),
+                "title": m.get("title"),
+                "rules_primary": m.get("rules_primary"),
             }
         )
     frame = pd.DataFrame(rows, columns=KALSHI_MARKET_COLUMNS)
@@ -465,3 +489,82 @@ def kalshi_settlements(markets: pd.DataFrame) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows, columns=["event_ticker", "target_date", "settled_high_f", "winning_ticker", "n_markets"]).sort_values("target_date").reset_index(drop=True)
+
+
+# --------------------------------------------------------------------------- #
+# Kalshi history: archived markets and hourly quote candles
+# --------------------------------------------------------------------------- #
+def fetch_kalshi_historical_markets(series_ticker: str, max_pages: int = 100, session=None, pause=0.5) -> pd.DataFrame:
+    """Markets that Kalshi has moved to its ``/historical`` archive.
+
+    ``/markets`` only keeps roughly the last 70 days. Older events sit under
+    ``/historical/markets`` (back to 2021 for this series, where the ticker
+    prefix was ``HIGHNY`` before it became ``KXHIGHNY``).
+    """
+    params = {"series_ticker": series_ticker, "limit": 1000}
+    markets, cursor = [], None
+    for _ in range(max_pages):
+        if cursor:
+            params["cursor"] = cursor
+        payload = get_with_retry(f"{KALSHI_BASE}/historical/markets", params, session).json()
+        markets.extend(payload.get("markets", []))
+        cursor = payload.get("cursor")
+        if not cursor or not payload.get("markets"):
+            break
+        time.sleep(pause)
+    return parse_kalshi_markets(markets)
+
+
+CANDLE_COLUMNS = ["ticker", "end_utc", "yes_bid", "yes_ask", "last_price", "volume", "open_interest"]
+
+
+def _candle_value(block: dict | None, key: str = "close"):
+    """Live candles name fields ``close_dollars``; archived ones just ``close``."""
+    if not block:
+        return np.nan
+    return _number(block.get(f"{key}_dollars", block.get(key)))
+
+
+def parse_kalshi_candles(ticker: str, candles: list[dict]) -> pd.DataFrame:
+    """One row per candle: the bid/ask quoted at the END of each period."""
+    rows = [
+        {
+            "ticker": ticker,
+            "end_utc": pd.Timestamp(c["end_period_ts"], unit="s"),
+            "yes_bid": _candle_value(c.get("yes_bid")),
+            "yes_ask": _candle_value(c.get("yes_ask")),
+            "last_price": _candle_value(c.get("price")),
+            "volume": _number(c.get("volume_fp", c.get("volume"))),
+            "open_interest": _number(c.get("open_interest_fp", c.get("open_interest"))),
+        }
+        for c in candles
+    ]
+    return pd.DataFrame(rows, columns=CANDLE_COLUMNS)
+
+
+def fetch_kalshi_candles(series_ticker: str, ticker: str, start, end, period_minutes: int = 60, session=None,
+                         archived_first: bool = False) -> pd.DataFrame:
+    """Hourly bid/ask candles of one market between two UTC times.
+
+    Kalshi serves recent markets from one endpoint and archived ones from
+    another. Both are tried (``archived_first`` only sets the order), so
+    callers do not need to know on which side of the cutoff a market sits.
+    """
+    params = {
+        "start_ts": int(pd.Timestamp(start).tz_localize("UTC").timestamp()),
+        "end_ts": int(pd.Timestamp(end).tz_localize("UTC").timestamp()),
+        "period_interval": period_minutes,
+    }
+    urls = [f"{KALSHI_BASE}/series/{series_ticker}/markets/{ticker}/candlesticks",
+            f"{KALSHI_BASE}/historical/markets/{ticker}/candlesticks"]
+    candles: list[dict] = []
+    for url in reversed(urls) if archived_first else urls:
+        try:
+            candles = get_with_retry(url, params, session, max_tries=30, base_delay=0.7, backoff=1.0).json().get("candlesticks", [])
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                continue
+            raise
+        if candles:
+            break
+    return parse_kalshi_candles(ticker, candles)
