@@ -4,7 +4,7 @@ An applied forecasting project combining historical weather observations, operat
 
 **Initial research case:** New York City daily maximum temperature.
 
-> **Production** uses the NBM forecast and GFS MOS correction from PR #1, then prices the six NYC contracts with the PR #2 betting rule. The expanded LAMP and hourly-observation model from PR #3 is available with `--experimental`. The daily betting command uses the basic model unless `BET_MODEL=lamp_obs` is set in the private `.env` (see "Daily recommendation").
+> **Production** uses the NBM forecast and GFS MOS correction from PR #1, then prices the six NYC contracts with the PR #2 betting rule. The expanded LAMP and hourly-observation model from PR #3 is available with `--experimental`. The dashboard and daily betting command use the basic model unless `BET_MODEL=lamp_obs` is set in the private `.env` (see "Daily recommendation").
 
 ## Research questions
 1. How accurately can historical observations and National Weather Service (NWS) forecasts estimate NYC daily highs?
@@ -51,6 +51,16 @@ cp .env.example .env               # Windows: Copy-Item .env.example .env
 pytest                             # offline tests
 ```
 
+### Local Streamlit dashboard
+
+With the virtual environment active and requirements installed, launch from the repository root:
+
+```bash
+streamlit run dashboard.py
+```
+
+Open `http://127.0.0.1:8501`. The six sections cover the daily forecast, bin probabilities, market quotes, recommendations, the private official log and historical model performance. Select a target date and click **Load forecast**. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
+
 ### Reproduce every number and figure
 
 ```bash
@@ -86,7 +96,7 @@ The first command downloads the climate reports and NBM/GFS archive. The daily c
 
 Read the six bin probabilities and the ranked YES and NO candidates. The sent probability is the blended probability **of the selected side winning**. Expected profit for a virtual stake of $s at price $p with win probability $q is `s * (q / p - 1)`. The strategy uses fractional Kelly and the course cap. Example parameters are in `strategy.example.json`. To change the market weight or thresholds, copy it to the ignored `strategy.local.json`. Set `TEAM_NAME`, `BET_EMAIL_TO` and the NWS contact in your private `.env`.
 
-**Which model prices the bet.** `BET_MODEL` in `.env` selects it: `empirical_gfs` (default, NBM and GFS MOS) or `lamp_obs` (adds LAMP and the hourly Central Park readings). The expanded model needs the expanded data set, so build with `python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi` instead of the first command above. Every run prints the model name on its first line and stores it in the proposal and the bet log. A team should agree on one setting and keep it for all five submissions.
+**Which model prices the bet.** `BET_MODEL` in `.env` selects it: `empirical_gfs` (default, NBM and GFS MOS) or `lamp_obs` (adds LAMP and the hourly Central Park readings). The expanded model needs the expanded data set, so build with `python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi` instead of the first command above. The dashboard sidebar and the daily command show the configured model. Both save it in each proposal and bet record. Restart Streamlit after changing the setting. A team should agree on one setting and keep it for all five submissions.
 
 The official command writes a proposal and email draft under `bets/`. Check the exact ticker, contract rules and entry price against the screen. Attach the screenshot, including the quote and time. Refresh the draft if the price changed or the quote is over five minutes old. After **manually sending** it, record the actual email time, including seconds, before generating another recommendation.
 

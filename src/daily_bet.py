@@ -63,7 +63,8 @@ BET_LOG_COLUMNS = [
     "decision_utc", "quote_at_utc", "close_time", "settlement_utc", "quote_source", "observed_floor_f",
     "contract_url", "question", "side", "entry_price", "stake", "win_prob", "model_prob_yes", "market_prob_yes",
     "edge", "expected_profit", "payout_if_win", "forced", "nbm_run_utc", "lead_hours", "nbm_forecast_f",
-    "model_mean_f", "model_sd_f", "model", "rationale", "strategy", "result", "settled_high_f", "won", "payout", "profit", "brier_term", "actual_settlement_utc", "settlement_eligibility",
+    "model_mean_f", "model_sd_f", "model", "rationale", "strategy", "result", "settled_high_f", "won", "payout", "profit",
+    "brier_term", "actual_settlement_utc", "settlement_eligibility", "screenshot_ref",
 ]
 QUOTE_LIFETIME = pd.Timedelta(minutes=5)
 
@@ -206,15 +207,25 @@ def bet_model(name: str | None = None) -> str:
     return name
 
 
+def live_bet_forecast_rows(pairs: pd.DataFrame, model_name: str) -> pd.DataFrame:
+    """Refresh the weather inputs used by both betting interfaces."""
+    if bet_model(model_name) == "lamp_obs":
+        if not set(FITTED_SPECS["lamp_obs"]["covariates"]).issubset(pairs.columns):
+            raise ValueError("LAMP needs expanded history; run python -m src.build_dataset --expanded")
+        return latest_forecast_rows(pairs, fetch_live_runs(), load_observed(), refresh_hourly_obs())
+    return basic_forecast_rows(pairs, load_observed())
+
+
 def analyse_event(pairs: pd.DataFrame, markets: pd.DataFrame, target: pd.Timestamp, strategy: betting.Strategy,
                   must_bet: bool = False, observed_max_so_far: float | None = None, *, decision_utc,
-                  model_name: str = "empirical_gfs") -> dict:
+                  model_name: str | None = None) -> dict:
     """Probabilities, candidate bets and the chosen bet for one event.
 
     Pure function of its inputs (no network, no clock), so it is testable
     and the same code path serves live runs and rehearsals.
     """
-    result = predict_target(pairs, target, FITTED_SPECS[bet_model(model_name)], observed_max_so_far=observed_max_so_far,
+    model_name = bet_model(model_name)
+    result = predict_target(pairs, target, FITTED_SPECS[model_name], observed_max_so_far=observed_max_so_far,
                             decision_utc=decision_utc)
     table = bin_probabilities(result["distribution"], markets)
     table["observed_so_far_f"] = observed_max_so_far if observed_max_so_far is not None else np.nan
@@ -529,10 +540,7 @@ def run_workflow(args, folder):
         markets, decision = archived_snapshot(target, strategy.decision)
         print(f"Archived decision: {decision.isoformat()} (hourly candle close)")
     else:
-        if model_name == "lamp_obs":
-            pairs = latest_forecast_rows(pairs, fetch_live_runs(), load_observed(), refresh_hourly_obs())
-        else:
-            pairs = basic_forecast_rows(pairs, load_observed())
+        pairs = live_bet_forecast_rows(pairs, model_name)
         markets = ds.fetch_kalshi_markets(KALSHI_SERIES_TICKER, event_ticker=event)
         decision = utc_now()
     validate_markets(markets, target, decision, args.replay)
