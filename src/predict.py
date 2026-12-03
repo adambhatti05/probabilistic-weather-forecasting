@@ -142,7 +142,7 @@ def predict_target(pairs: pd.DataFrame, target_date, spec: dict | None = None, s
     model = ForecastErrorModel(**spec)
     missing = [name for name in model.covariate_names if name not in train.columns]
     if missing:
-        raise ValueError(f"forecast_pairs.csv has no {', '.join(missing)}; run `python -m src.build_dataset` to rebuild it")
+        raise ValueError(f"forecast_pairs.csv has no {', '.join(missing)}; run `python -m src.build_dataset --expanded` to rebuild it")
     dist = model.fit_frame(train).predict_row(run)
     if observed_max_so_far is not None:
         # The day's high can only go up from what has already been measured.

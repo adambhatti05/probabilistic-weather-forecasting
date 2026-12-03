@@ -122,7 +122,8 @@ def overview(snap, target, today):
     else:
         st.caption("Live feeds have not been requested in this session. Use Load forecast to check the selected date.")
     rows = []
-    for label, key, ok in [("NBM / GFS MOS", "Weather guidance", bool(forecast)),
+    guidance = "NBM / GFS MOS / LAMP" if db.bet_model() == "lamp_obs" else "NBM / GFS MOS"
+    for label, key, ok in [(guidance, "Weather guidance", bool(forecast)),
                            ("Central Park ASOS", "Station observations", observation is not None),
                            ("Kalshi · KXHIGHNY", "Kalshi", snap is not None and not snap.markets.empty)]:
         if snap and key in snap.messages:
@@ -155,7 +156,8 @@ def overview(snap, target, today):
         st.caption(detail)
     else:
         st.info("Build the local weather history once before requesting a fitted forecast.")
-        st.code("python -m src.build_dataset --skip-ghcn --skip-kalshi", language="bash")
+        expanded = " --expanded" if db.bet_model() == "lamp_obs" else ""
+        st.code(f"python -m src.build_dataset{expanded} --skip-ghcn --skip-kalshi", language="bash")
 
 
 def probabilities(snap, target, mode):
@@ -166,7 +168,7 @@ def probabilities(snap, target, mode):
     elif mode == "Live market":
         cached = data.cached_bins(PROCESSED / "prediction_log.csv", target)
         if cached is None:
-            st.info("Load a forecast with a complete six-contract book. Saved production predictions also appear here.")
+            st.info("Load a forecast with a complete six-contract book. Saved predictions for the selected model also appear here.")
             source_details(snap)
             return
         table, source, stamp = cached
@@ -177,7 +179,7 @@ def probabilities(snap, target, mode):
     total = table.model_prob.sum()
     if len(table) != 6 or not np.isclose(total, 1):
         raise ValueError("The probability distribution failed its six-bin total check.")
-    st.caption(f"{source} · {local_time(stamp)} · Production model empirical_gfs")
+    st.caption(f"{source} · {local_time(stamp)} · Forecast model {db.bet_model()}")
     fig, ax = axes(f"NYC daily high probability  ·  {target:%b %d, %Y}")
     values = table.model_prob.to_numpy()
     labels = table.label.to_list()
@@ -193,7 +195,7 @@ def probabilities(snap, target, mode):
     st.dataframe(view, hide_index=True, width="stretch", column_config={
         "Model probability (%)":st.column_config.ProgressColumn(format="%.2f%%", min_value=0, max_value=100)})
     st.caption(f"Six mutually exclusive bins · Unrounded total {total:.2%}.")
-    csv_download(view.assign(target_date=target, source=source, decision_utc=stamp.isoformat()), "temperature-probabilities.csv")
+    csv_download(view.assign(target_date=target, model=db.bet_model(), source=source, decision_utc=stamp.isoformat()), "temperature-probabilities.csv")
 
 
 @st.fragment(run_every="30s")
@@ -320,7 +322,7 @@ def tracker(strategy):
                        f"　/　Mean bet Brier {settled.brier_term.mean():.4f}")
         cols = {"bet_no":"Bet", "target_date":"Target", "market_ticker":"Contract", "question":"Resolution question",
                 "contract_url":"Event", "side":"Side", "entry_price":"Entry ($)", "stake":"Stake ($)",
-                "win_prob":"Win probability", "screenshot_ref":"Private screenshot", "email_sent_at_et":"Submitted (ET)",
+                "model":"Forecast model", "win_prob":"Win probability", "screenshot_ref":"Private screenshot", "email_sent_at_et":"Submitted (ET)",
                 "won":"Won", "result":"Market outcome", "profit":"P&L ($)", "brier_term":"Bet Brier",
                 "actual_settlement_utc":"Settlement (UTC)", "settlement_eligibility":"Course eligibility"}
         view = log[list(cols)].rename(columns=cols)
@@ -396,6 +398,7 @@ def performance():
 
 def main():
     now = db.utc_now().tz_convert(COURSE_TIMEZONE)
+    model_name = db.bet_model()
     with st.sidebar:
         st.html('<div class="kicker">Columbia University<br>ORCA E2500 · Data Science</div><div class="identity">Forecasting<br>the Future</div>')
         st.caption("Adam Bhatti & Eric Wei")
@@ -403,6 +406,7 @@ def main():
         section = st.radio("Dashboard sections", SECTIONS, label_visibility="collapsed")
         st.divider()
         st.markdown("**Forecast controls**")
+        st.caption(f"Betting model · {model_name}")
         mode = st.selectbox("Data source", ["Live market", "Historical replay"])
         initial = db.default_target(now) if mode == "Live market" else now - pd.Timedelta(days=2)
         target = st.date_input("Target date (New York)", value=initial.date(), key=f"date-{mode}")
@@ -411,7 +415,7 @@ def main():
     st.title(section)
     strategy, strategy_source = betting.load_strategy()
     db.check_strategy(strategy)
-    selection = (target, mode, strategy)
+    selection = (target, mode, strategy, model_name)
     if selection != st.session_state.get("selection"):
         st.session_state.selection = selection
         st.session_state.pop("snapshot", None)

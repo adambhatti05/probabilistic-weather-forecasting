@@ -16,7 +16,9 @@ Rehearsal (no real bet, separate files, works before the betting window)::
 What one run does
 -----------------
 1. pulls NBM and GFS guidance and the six-bin Kalshi book. A same-day
-   decision also needs an observed Central Park temperature floor,
+   decision also needs an observed Central Park temperature floor. With
+   ``BET_MODEL=lamp_obs`` in ``.env`` it also pulls LAMP and the hourly
+   readings (build the data with ``--expanded`` first),
 2. computes the model's six bin probabilities and blends them with the
    market's (``Strategy.market_weight``),
 3. prices both sides of every bin at the ask, sizes them with fractional
@@ -44,20 +46,25 @@ import pandas as pd
 
 from src import betting
 from src import data_sources as ds
-from src.build_dataset import HourlyObs, load_hourly_obs, load_observed, load_pairs
-from src.config import (ASOS_STATION, BET_EMAIL_TO, BETS_DIR, COURSE_BANKROLL, COURSE_BETS,
+from src.build_dataset import OPINION_LABELS, HourlyObs, load_hourly_obs, load_observed, load_pairs
+from src.config import (ASOS_STATION, BET_EMAIL_TO, BET_MODEL, BETS_DIR, COURSE_BANKROLL, COURSE_BETS,
                         COURSE_MAX_STAKE, COURSE_TIMEZONE, FINAL_SETTLEMENT, FINAL_SUBMISSION,
                         FIRST_SUBMISSION, KALSHI_EVENT_SLUG, KALSHI_SERIES_TICKER, PROCESSED_DATA_DIR, TEAM_NAME)
 from src.kalshi_history import load_quotes
-from src.predict import basic_forecast_rows, kalshi_event_ticker, predict_target
+from src.predict import (basic_forecast_rows, fetch_live_runs, kalshi_event_ticker, latest_forecast_rows, predict_target,
+                         refresh_hourly_obs)
 from src.probability_model import bin_probabilities
+from src.validate_model import FITTED_SPECS
+
+BET_MODELS = ("empirical_gfs", "lamp_obs")
 
 BET_LOG_COLUMNS = [
     "bet_no", "mode", "status", "proposed_at_utc", "email_sent_at_et", "event_ticker", "target_date", "market_ticker",
     "decision_utc", "quote_at_utc", "close_time", "settlement_utc", "quote_source", "observed_floor_f",
     "contract_url", "question", "side", "entry_price", "stake", "win_prob", "model_prob_yes", "market_prob_yes",
     "edge", "expected_profit", "payout_if_win", "forced", "nbm_run_utc", "lead_hours", "nbm_forecast_f",
-    "model_mean_f", "model_sd_f", "rationale", "strategy", "result", "settled_high_f", "won", "payout", "profit", "brier_term", "actual_settlement_utc", "settlement_eligibility", "screenshot_ref",
+    "model_mean_f", "model_sd_f", "model", "rationale", "strategy", "result", "settled_high_f", "won", "payout", "profit",
+    "brier_term", "actual_settlement_utc", "settlement_eligibility", "screenshot_ref",
 ]
 QUOTE_LIFETIME = pd.Timedelta(minutes=5)
 
@@ -192,14 +199,34 @@ def settlement_time(market):
 # --------------------------------------------------------------------------- #
 # Analysis of one event
 # --------------------------------------------------------------------------- #
+def bet_model(name: str | None = None) -> str:
+    """The configured model name, refused unless it is one the routine supports."""
+    name = BET_MODEL if name is None else name
+    if name not in BET_MODELS:
+        raise ValueError(f"BET_MODEL must be one of {', '.join(BET_MODELS)}, not {name!r}")
+    return name
+
+
+def live_bet_forecast_rows(pairs: pd.DataFrame, model_name: str) -> pd.DataFrame:
+    """Refresh the weather inputs used by both betting interfaces."""
+    if bet_model(model_name) == "lamp_obs":
+        if not set(FITTED_SPECS["lamp_obs"]["covariates"]).issubset(pairs.columns):
+            raise ValueError("LAMP needs expanded history; run python -m src.build_dataset --expanded")
+        return latest_forecast_rows(pairs, fetch_live_runs(), load_observed(), refresh_hourly_obs())
+    return basic_forecast_rows(pairs, load_observed())
+
+
 def analyse_event(pairs: pd.DataFrame, markets: pd.DataFrame, target: pd.Timestamp, strategy: betting.Strategy,
-                  must_bet: bool = False, observed_max_so_far: float | None = None, *, decision_utc) -> dict:
+                  must_bet: bool = False, observed_max_so_far: float | None = None, *, decision_utc,
+                  model_name: str | None = None) -> dict:
     """Probabilities, candidate bets and the chosen bet for one event.
 
     Pure function of its inputs (no network, no clock), so it is testable
     and the same code path serves live runs and rehearsals.
     """
-    result = predict_target(pairs, target, observed_max_so_far=observed_max_so_far, decision_utc=decision_utc)
+    model_name = bet_model(model_name)
+    result = predict_target(pairs, target, FITTED_SPECS[model_name], observed_max_so_far=observed_max_so_far,
+                            decision_utc=decision_utc)
     table = bin_probabilities(result["distribution"], markets)
     table["observed_so_far_f"] = observed_max_so_far if observed_max_so_far is not None else np.nan
     candidates = betting.candidate_bets(table, strategy)
@@ -207,17 +234,20 @@ def analyse_event(pairs: pd.DataFrame, markets: pd.DataFrame, target: pd.Timesta
     table["blend_prob"] = candidates.loc[candidates["side"] == "YES", "win_prob"].to_numpy()
     bet = betting.choose_bet(candidates, strategy, must_bet=must_bet)
     forced = bet is not None and not bool(bet["passes"])
-    return {**result, "decision_utc": decision_utc, "floor": observed_max_so_far, "table": table, "candidates": candidates, "bet": bet, "forced": forced}
+    return {**result, "model_name": model_name, "decision_utc": decision_utc, "floor": observed_max_so_far, "table": table, "candidates": candidates, "bet": bet, "forced": forced}
 
 
 def rationale(analysis: dict, strategy: betting.Strategy) -> str:
     bet, run, dist = analysis["bet"], analysis["run"], analysis["distribution"]
     win_prob = round(float(bet["win_prob"]), 4)
     yes_prob = win_prob if bet["side"] == "YES" else 1 - win_prob
-    others = ", ".join(f"{label} {run['forecast_f'] + run[column]:.0f}F" for column, label in [("second_opinion_f", "GFS")]
+    expanded = analysis.get("model_name") == "lamp_obs"
+    opinions = OPINION_LABELS.items() if expanded else [("second_opinion_f", "GFS")]
+    others = ", ".join(f"{label} {run['forecast_f'] + run[column]:.0f}F" for column, label in opinions
                        if pd.notna(run.get(column)))
+    inputs = "GFS and LAMP disagreement and the latest Central Park readings" if expanded else "GFS disagreement"
     text = (f"NBM {run['runtime_utc']:%m-%d %H}Z forecasts {run['forecast_f']:.0f}F{f' ({others})' if others else ''}; after "
-            f"correcting for past NBM errors and GFS disagreement, the model "
+            f"correcting for past NBM errors and {inputs}, the model "
             f"puts the high at {dist.mean:.1f}F (sd {dist.std:.1f}F). For '{bet['label']}' the model says "
             f"{bet['model_prob_yes']:.0%}, the market mid says {bet['market_prob_yes']:.0%}; our blended probability for YES is "
             f"{yes_prob:.2%} (market weight {strategy.market_weight:.2f}). Buying {bet['side']} at {bet['price']:.2f} "
@@ -251,6 +281,7 @@ def proposal_record(analysis: dict, strategy: betting.Strategy, strategy_source:
         "payout_if_win": round(stake / float(bet["price"]), 2), "forced": bool(analysis["forced"]),
         "nbm_run_utc": f"{run['runtime_utc']:%Y-%m-%dT%H:%MZ}", "lead_hours": int(run["lead_hours"]),
         "nbm_forecast_f": float(run["forecast_f"]), "model_mean_f": round(dist.mean, 2), "model_sd_f": round(dist.std, 2),
+        "model": analysis.get("model_name", "empirical_gfs"),
         "rationale": rationale(analysis, strategy), "strategy": strategy_source,
     }
 
@@ -486,7 +517,9 @@ def run_workflow(args, folder):
     if pd.isna(target) or target.tzinfo is not None or target != target.normalize():
         raise ValueError("Target must be a local calendar date, YYYY-MM-DD")
     event = kalshi_event_ticker(KALSHI_SERIES_TICKER, target)
-    print(f"{'REHEARSAL' if args.rehearsal else 'OFFICIAL'} run at {now_local:%Y-%m-%d %H:%M} ET | event {event} | strategy: {strategy_source}")
+    model_name = bet_model()
+    print(f"{'REHEARSAL' if args.rehearsal else 'OFFICIAL'} run at {now_local:%Y-%m-%d %H:%M} ET | event {event} "
+          f"| model: {model_name} | strategy: {strategy_source}")
 
     problems = window_problems(target, now_local)
     placed = log[log["status"] == "placed"]
@@ -507,7 +540,7 @@ def run_workflow(args, folder):
         markets, decision = archived_snapshot(target, strategy.decision)
         print(f"Archived decision: {decision.isoformat()} (hourly candle close)")
     else:
-        pairs = basic_forecast_rows(pairs, load_observed())
+        pairs = live_bet_forecast_rows(pairs, model_name)
         markets = ds.fetch_kalshi_markets(KALSHI_SERIES_TICKER, event_ticker=event)
         decision = utc_now()
     validate_markets(markets, target, decision, args.replay)
@@ -537,7 +570,8 @@ def run_workflow(args, folder):
         print(f"Conditioning on the observed Central Park high of at least {observed_max:g} F")
     left = events_left(target)
     forced = (not args.rehearsal) and betting.must_bet_today(len(placed), left, strategy)
-    analysis = analyse_event(pairs, markets, target, strategy, must_bet=forced, observed_max_so_far=observed_max, decision_utc=decision)
+    analysis = analyse_event(pairs, markets, target, strategy, must_bet=forced, observed_max_so_far=observed_max,
+                             decision_utc=decision, model_name=model_name)
     analysis["quote_source"] = "archived candle" if args.replay else "live snapshot"
     run, dist, table = analysis["run"], analysis["distribution"], analysis["table"]
     run_age = (decision.tz_localize(None) - run["runtime_utc"]) / pd.Timedelta(hours=1)

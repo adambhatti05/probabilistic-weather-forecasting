@@ -4,7 +4,7 @@ An applied forecasting project combining historical weather observations, operat
 
 **Initial research case:** New York City daily maximum temperature.
 
-> **Production** uses the NBM forecast and GFS MOS correction from PR #1, then prices the six NYC contracts with the PR #2 betting rule. The expanded LAMP and hourly-observation model from PR #3 is available with `--experimental`. The daily betting command always uses the basic model.
+> **Production** uses the NBM forecast and GFS MOS correction from PR #1, then prices the six NYC contracts with the PR #2 betting rule. The expanded LAMP and hourly-observation model from PR #3 is available with `--experimental`. The dashboard and daily betting command use the basic model unless `BET_MODEL=lamp_obs` is set in the private `.env` (see "Daily recommendation").
 
 ## Research questions
 1. How accurately can historical observations and National Weather Service (NWS) forecasts estimate NYC daily highs?
@@ -96,6 +96,8 @@ The first command downloads the climate reports and NBM/GFS archive. The daily c
 
 Read the six bin probabilities and the ranked YES and NO candidates. The sent probability is the blended probability **of the selected side winning**. Expected profit for a virtual stake of $s at price $p with win probability $q is `s * (q / p - 1)`. The strategy uses fractional Kelly and the course cap. Example parameters are in `strategy.example.json`. To change the market weight or thresholds, copy it to the ignored `strategy.local.json`. Set `TEAM_NAME`, `BET_EMAIL_TO` and the NWS contact in your private `.env`.
 
+**Which model prices the bet.** `BET_MODEL` in `.env` selects it: `empirical_gfs` (default, NBM and GFS MOS) or `lamp_obs` (adds LAMP and the hourly Central Park readings). The expanded model needs the expanded data set, so build with `python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi` instead of the first command above. The dashboard sidebar and the daily command show the configured model. Both save it in each proposal and bet record. Restart Streamlit after changing the setting. A team should agree on one setting and keep it for all five submissions.
+
 The official command writes a proposal and email draft under `bets/`. Check the exact ticker, contract rules and entry price against the screen. Attach the screenshot, including the quote and time. Refresh the draft if the price changed or the quote is over five minutes old. After **manually sending** it, record the actual email time, including seconds, before generating another recommendation.
 
 ```bash
@@ -144,7 +146,7 @@ observed - forecast = bias + sum_k c_k * x_k + sigma(spread) * Z
 * On the target day itself, temperatures below the high already measured are ruled out.
 * The result is a probability for every integer temperature, which is summed into the six contract bins. The six probabilities always sum to 1.
 
-The following tables are the original PR #3 research results. Re-run the comparison with the corrected timestamp and book filters before citing updated results.
+The tables below were re-run on 2026-12-03 with the corrected timestamp and book filters (`python -m src.reproduce --offline --experimental --end 2026-11-30`). The scores against outcomes are unchanged to the second decimal. The market comparison has fewer events than the original PR #3 tables, because a book now needs six quotes at most one hour old, and both models now respect the observed floor on the event day.
 
 Validation on 390 cold-season days (Nov-Feb, 2023-11-01 to 2026-11-30), scored on the real Kalshi bins. Lead is measured to 7 PM EST on the target day, so 24 h is the evening before and 12 h is the morning of the day:
 
@@ -162,13 +164,13 @@ The same days scored against the Kalshi bid/ask that was on screen at fixed deci
 
 | Decision time (EST) | Events | Earlier model | Model | Market | Blend |
 | --- | --- | --- | --- | --- | --- |
-| Day before, 11:00 | 194 | 0.123 | 0.118 | **0.112** | 0.113 |
-| Day before, 16:00 | 225 | 0.123 | 0.121 | **0.115** | 0.115 |
-| Day before, 22:00 | 223 | 0.119 | 0.115 | **0.108** | 0.108 |
-| Event day, 04:00 | 168 | 0.117 | 0.101 | **0.090** | 0.090 |
-| Event day, 10:00 | 233 | 0.121 | 0.096 | 0.087 | **0.086** |
+| Day before, 11:00 | 192 | 0.124 | 0.118 | **0.112** | **0.112** |
+| Day before, 16:00 | 186 | 0.124 | 0.120 | **0.113** | **0.113** |
+| Day before, 22:00 | 181 | 0.121 | 0.116 | **0.110** | **0.110** |
+| Event day, 04:00 | 147 | 0.109 | 0.104 | **0.093** | 0.094 |
+| Event day, 10:00 | 199 | 0.107 | 0.094 | **0.085** | **0.085** |
 
-"Earlier model" is `empirical_gfs`. Adding LAMP and the thermometer readings closes between a fifth (16:00 the day before) and three quarters (event-day morning) of the gap to the market, but **the market is still better than the model at every decision time** (at 16:00 the day before: difference +0.007, 95% interval +0.002 to +0.012), and a blend of the two is within noise of the market at every time. The betting rule therefore leans on the market price and bets small. See [docs/methodology.md](docs/methodology.md) for all leads, calibration, the betting rule and known limitations.
+"Earlier model" is `empirical_gfs`, "Model" is `lamp_obs`. Adding LAMP and the thermometer readings closes between three tenths (16:00 the day before) and six tenths (event-day morning) of the gap to the market, and `lamp_obs` scores better than `empirical_gfs` at every decision time (at 16:00 the day before: -0.003, 95% interval -0.006 to -0.001). But **the market is still better than either model at every decision time** (at 16:00 the day before, `lamp_obs` minus market: +0.008, 95% interval +0.002 to +0.013), and a blend of the two is within noise of the market at every time. The betting rule therefore leans on the market price and bets small. See [docs/methodology.md](docs/methodology.md) for all leads, calibration, the betting rule and known limitations.
 
 ## Integrity and reproducibility
 - Preserve retrieval timestamps, units, timezones, station identifiers, and contract URLs.

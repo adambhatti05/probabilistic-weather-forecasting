@@ -52,6 +52,10 @@ COURSE_BETS = 5
 BETS_DIR = os.getenv("BETS_DIR", "bets")
 BET_EMAIL_TO = os.getenv("BET_EMAIL_TO", "")
 TEAM_NAME = os.getenv("TEAM_NAME", "")
+# Model behind the daily bet proposal: "empirical_gfs" (NBM + GFS MOS) or
+# "lamp_obs" (adds LAMP and the hourly Central Park readings; needs
+# `python -m src.build_dataset --expanded`). One team must use one setting.
+BET_MODEL = os.getenv("BET_MODEL", "empirical_gfs").strip()
 
 # --- HTTP --------------------------------------------------------------------
 NWS_USER_AGENT = os.getenv("NWS_USER_AGENT", "ProbabilisticWeatherForecasting/0.1 (research project)")

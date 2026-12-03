@@ -14,7 +14,7 @@ from PIL import Image
 from src import betting, daily_bet as db, data_sources as ds
 from src.build_dataset import HourlyObs, load_hourly_obs, load_observed, load_pairs
 from src.config import ASOS_STATION, COURSE_BANKROLL, COURSE_BETS, COURSE_MAX_STAKE, COURSE_TIMEZONE, KALSHI_SERIES_TICKER
-from src.predict import basic_forecast_rows, kalshi_event_ticker, predict_target
+from src.predict import kalshi_event_ticker, predict_target
 from src.probability_model import bins_partition_integers
 
 
@@ -35,6 +35,7 @@ class Snapshot:
 
 def load_snapshot(target, mode, strategy):
     """Fetch each public feed independently so one outage needn't hide the others."""
+    model_name = db.bet_model()
     target = pd.Timestamp(target).normalize()
     snap = Snapshot(target, mode, db.utc_now())
     history = mode == "Historical replay"
@@ -62,7 +63,7 @@ def load_snapshot(target, mode, strategy):
     try:
         pairs = load_pairs()
         if not history:
-            pairs = basic_forecast_rows(pairs, load_observed())
+            pairs = db.live_bet_forecast_rows(pairs, model_name)
         verified = pairs.loc[pairs.observed_f.notna(), "target_date"]
         if len(verified):
             snap.training_range = (verified.min(), verified.max())
@@ -103,10 +104,11 @@ def load_snapshot(target, mode, strategy):
             if not np.isfinite(floor):
                 raise ValueError("No observed floor for this climate day.")
         if snap.markets.empty:
-            snap.forecast = predict_target(pairs, target, observed_max_so_far=floor, decision_utc=snap.decision)
+            snap.forecast = predict_target(pairs, target, db.FITTED_SPECS[model_name],
+                                           observed_max_so_far=floor, decision_utc=snap.decision)
         else:
             snap.analysis = db.analyse_event(pairs, snap.markets, target, strategy, must_bet=False,
-                                             observed_max_so_far=floor, decision_utc=snap.decision)
+                                             observed_max_so_far=floor, decision_utc=snap.decision, model_name=model_name)
             snap.forecast = snap.analysis
     except (ValueError, KeyError, TypeError, RuntimeError) as exc:
         snap.messages["Forecast"] = str(exc)
@@ -114,13 +116,13 @@ def load_snapshot(target, mode, strategy):
 
 
 def cached_bins(path, target):
-    """Read a single complete, timestamped production snapshot from src.predict."""
+    """Read a single complete, timestamped snapshot for the configured betting model from src.predict."""
     if not path.is_file():
         return None
     log = pd.read_csv(path)
     if not {"model_name", "decision_utc", "retrieved_at_utc"}.issubset(log):
         return None  # legacy logs cannot establish which model generated the numbers
-    cases = log[log["model_name"].eq("empirical_gfs") & log["target_date"].eq(str(target))]
+    cases = log[log["model_name"].eq(db.bet_model()) & log["target_date"].eq(str(target))]
     if cases.empty:
         return None
     last = cases.iloc[-1]

@@ -28,7 +28,7 @@ Kalshi's public market API supplies the six contracts for one event. Each has it
 2. It finds comparable past forecasts with similar lead times and seasons. It fits bias, the weight on the GFS disagreement and how uncertainty changes with NBM spread. For example, a forecast that historically runs a degree cold may warrant a higher predicted high.
 3. The distribution of past corrected errors gives the model a range of possible highs, with a probability for each integer. On the target day a published observation floor rules out impossible lower temperatures. For the floor, observations must be at least 15 minutes old.
 4. The model sums those integer probabilities into the actual Kalshi ranges. A 44–45°F contract includes both 44 and 45. The six non-overlapping ranges cover every temperature, so the unrounded probabilities must sum to 100%.
-5. The experimental `lamp_obs` adds LAMP, thermometer readings and forecast revisions. It can be compared in historical validation. All dashboard recommendations use `empirical_gfs`.
+5. The experimental `lamp_obs` adds LAMP, thermometer readings and forecast revisions. It can be compared in historical validation. The dashboard and daily betting command both default to `empirical_gfs`. To opt into `lamp_obs`, build the history with `--expanded`, set `BET_MODEL=lamp_obs` in your private `.env`, and restart Streamlit. Use `--experimental` for the corresponding prediction-log and validation outputs.
 
 ## Price, expected value and stake
 
@@ -57,7 +57,7 @@ On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. Open `http://
 python -m src.build_dataset --skip-ghcn --skip-kalshi
 ```
 
-**Temperature Probabilities.** View the six-bin chart and download its PNG or CSV. If no current analysis exists, the page can display a complete, timestamped production snapshot from `prediction_log.csv` for that target date. A saved forecast with synthetic bin boundaries is labeled explicitly and is for inspection only.
+**Temperature Probabilities.** View the six-bin chart and download its PNG or CSV. If no current analysis exists, the page can display a complete, timestamped snapshot from `prediction_log.csv` for that target date and configured model. A saved forecast with synthetic bin boundaries is labeled explicitly and is for inspection only.
 
 **Kalshi Market Comparison.** Compare prices, normalized market probabilities and model estimates at the stated quote time. Expand a bin to see the full question, resolution terms and links. Quote freshness measures the age of the API snapshot. Always verify the executable price on screen.
 
