@@ -3,7 +3,7 @@
 ## Objective
 Give a probability for each of the six temperature bins of Kalshi's daily "Highest temperature in NYC" event, so that it can be compared with the market price of each bin.
 
-All numbers below were produced on 2026-12-02 with the sample frozen at 2026-11-30, and can be regenerated with one command: `python -m src.reproduce --end 2026-11-30` (see section 8).
+All numbers below were produced on 2026-12-03 with the sample frozen at 2026-11-30, and can be regenerated with one command: `python -m src.reproduce --end 2026-11-30` (see section 8).
 
 ## 1. Target: what exactly is being predicted
 - **Site.** The contract text reads "the maximum temperature recorded at New York City (CLINYC)". CLINYC is the NWS Daily Climate Report for Central Park (`KNYC`; GHCN-Daily `USW00094728`).
@@ -19,27 +19,46 @@ GHCN-Daily is kept as a cross-check. It matches CLI on 99.6% of the 9,061 overla
 | Table (`data/processed/`) | Content |
 | --- | --- |
 | `observed_highs.csv` | CLI daily highs, 2002 to yesterday |
-| `forecast_pairs.csv` | one row per model run and target day: forecast, ensemble spread, second opinion, observed high |
+| `forecast_pairs.csv` | one row per model run and target day: forecast, ensemble spread, the covariates of section 3, observed high |
+| `forecast_temps.csv` | the 3-hourly temperatures of every NBM run for its first 13 hours |
+| `hourly_obs.csv` | hourly thermometer readings at Central Park |
 | `kalshi_markets.csv` | bins, bid/ask, results and settlement values (live API, about 70 days) |
 | `kalshi_markets_history.csv` | the same for every event since 2021 (live API plus Kalshi's `/historical` archive) |
 | `kalshi_quotes.csv` | bid/ask of every bin at five fixed decision times, from hourly candlesticks |
 | `nws_forecast_log.csv`, `prediction_log.csv` | timestamped snapshots written by `predict` |
 
-**Forecast archive.** IEM stores every issued run of the National Blend of Models text bulletin (NBS) and of GFS MOS for `KNYC`. We use all runs since October 2021 (four per day per model). Because these are the bulletins as issued, a back-test sees exactly what a forecaster saw at the time. The NWS API serves only the current forecast, so `predict` logs a copy on each run to build that archive going forward.
+**Forecast archive.** IEM stores every issued run of the National Blend of Models text bulletin (NBS), of GFS MOS and of LAMP (`LAV`, the hourly-updating short-range guidance) for `KNYC`. We use all archived runs since October 2021 (four per day per model; all 24 daily LAMP runs in recent months). Because these are the bulletins as issued, a back-test sees exactly what a forecaster saw at the time. The NWS API serves only the current forecast, so `predict` logs a copy on each run to build that archive going forward.
 
 **Point forecast from one run.** The bulletin's "max" covers the daytime period only. In the cold season the calendar-day high is sometimes set shortly after midnight ahead of a cold front, which the daytime max misses. The point forecast is therefore `max(daytime max, warmest 3-hourly temperature inside the climate day)`. On cold-season days at 24 h lead this lowers the error standard deviation from 2.66 F to 2.28 F and the bias from +1.19 F to +0.86 F.
 
 **Lead time** is measured from run time to 00Z after the target day (7 PM EST). The NBM moved its run times from 01/07/13/19Z to 00/06/12/18Z in May 2026, so leads are matched within one hour.
 
-**Second opinion.** Each NBM run is paired with the newest GFS MOS run for the same day that was already public (at least 6 hours old). The model uses the difference `GFS - NBM`.
+**Other guidance.** Each NBM run is paired with the newest GFS MOS run for the same day that was already public (at least 6 hours old) and the newest LAMP run (at least 1 hour old). LAMP gives hourly temperatures for 38 hours and no daily maximum, so its high is the warmest hour inside the climate day; hours of that day that had already passed when LAMP ran are filled with the thermometer readings, and a run counts only if forecast and measured hours together cover at least 20 hours of the day. The model uses the differences `GFS - NBM` and `LAMP - NBM`.
+
+**Hourly observations.** The IEM ASOS archive holds the hourly reports of the Central Park sensor that the climate report is built from. Routine reports are whole degrees Fahrenheit. Special reports are whole degrees Celsius, so for the question "the high is at least this" they count as the lowest Fahrenheit value that rounds to them. With that rule the official high is below the hourly lower bound on 4 of 1,886 days.
+
+**What had been measured when the forecast was made.** A model run is never used sooner than 2 hours after its nominal time, so its observation covariates may use readings up to 1 h 45 min after run time and nothing later. A test deletes every reading after that moment and checks that no covariate changes, and the same check was run on the real archive (24 date and time combinations, no difference).
 
 ## 3. The error model
 For a given lead time,
 
 ```
-observed - forecast = bias + c * (GFS - NBM) + sigma * Z
+observed - forecast = bias + sum_k c_k * x_k + sigma * Z
 log sigma           = g0 + g1 * (NBM spread - 2)
 ```
+
+The covariates `x_k`, all in degrees F and all known when the forecast is issued:
+
+| Covariate | Definition | Typical sign of `c` |
+| --- | --- | --- |
+| GFS MOS | GFS MOS high minus NBM high | positive: move toward GFS |
+| LAMP | LAMP high minus NBM high | positive: move toward LAMP |
+| Trend | this NBM run minus the run 12 hours earlier | negative: revisions partly overshoot |
+| Nowcast error | thermometer now minus what the run 12 hours earlier forecast for now | positive: a forecast running cold now stays cold |
+| Recent high error | latest known daily high minus the forecast for that day made one day earlier | positive: errors persist from day to day |
+| Warming | forecast high minus the latest known daily high | small |
+
+"Latest known daily high" is today's from 2 PM local standard time onward and yesterday's before that. A covariate that is missing counts as 0, which leaves the forecast uncorrected.
 
 What the cold-season data show (Nov-Feb, 630 days, 24 h lead):
 
@@ -50,12 +69,18 @@ What the cold-season data show (Nov-Feb, 630 days, 24 h lead):
 | Uncertainty varies by day | error SD 1.8 F when NBM spread is 1 F, 2.0 at 2 F, 3.4 at 3 F, 5.3 at 4 F | let `sigma` depend on spread |
 | Errors are not exactly Normal | excess kurtosis 1.4; Shapiro-Wilk p < 1e-9; errors of 6 F or more happen 2.7% of the time against 1.6% for a Normal | use the empirical distribution of standardised errors |
 | Same-day forecasts are skewed | skewness 1.9 at 12 h lead | another reason for the empirical family |
-| GFS adds information | out-of-sample RMSE 2.24 to 2.15 F when blended | fit `c` |
+| GFS adds information | out-of-sample RMSE 2.24 to 2.15 F when blended | fit a GFS coefficient |
+| LAMP adds more | out-of-sample MAE 1.68 to 1.62 F at 24 h, 1.71 to 1.47 F at 12 h | fit a LAMP coefficient |
+| Observations help most close to the event | MAE 1.47 to 1.26 F at 12 h once they are added | use them, and rule out what the thermometer has already beaten |
 
 Fitting details:
-- Maximum likelihood with an interval-censored likelihood, because both forecast and observation are integers: the probability of observing `y` is the mass on `[y - 0.5, y + 0.5)`.
+- Two stages. The `c_k` come from a weighted ridge regression of the error on the covariates (each scaled to unit variance, penalty 0.3, intercept not penalised). `bias`, `g0`, `g1` and the tail parameter are then fitted by maximum likelihood on what is left, with an interval-censored likelihood because both forecast and observation are integers: the probability of observing `y` is the mass on `[y - 0.5, y + 0.5)`.
 - Training set for a target: same lead, day of year within 45 days, last 5 years, and only days whose observed high had been published when the forecast was issued. About 450 days per fit.
-- `Z` families: `normal`, `student_t`, `empirical` (Gaussian-kernel smoothed residuals, rescaled so smoothing does not inflate the variance). `empirical` plus spread plus GFS is the default (`empirical_gfs`).
+- `Z` families: `normal`, `student_t`, `empirical` (Gaussian-kernel smoothed residuals, rescaled so smoothing does not inflate the variance).
+- **Observed floor.** If part of the target day has already passed, outcomes below the high measured so far get probability 0 and the rest is rescaled.
+- The default specification is `lamp_obs`: empirical family, spread, all six covariates and the observed floor. `empirical_gfs` (GFS only, no observations) is kept in every table as the earlier version.
+
+How the specification was chosen: NAM MOS was also tried and added nothing (its archive also ends in November 2026). The covariates were selected by looking at walk-forward scores over the whole sample, hold-out included, so the improvement reported below is somewhat optimistic about the future.
 
 The output is a `HighDistribution`: one probability per integer temperature. Bin probabilities are sums over it, and `bin_probabilities` refuses bins that overlap or leave a gap, so the six numbers always sum to 1.
 
@@ -67,42 +92,50 @@ Rolling origin: for each target day the model is re-fitted on earlier days only,
 | 36 h | climatology | 6.95 | 4.87 | 3.57 | 0.204 | 6% |
 | 36 h | naive sigma = 3 | 2.20 | 1.57 | 2.47 | 0.133 | 28% |
 | 36 h | normal + spread | 1.89 | 1.33 | 2.26 | 0.124 | 34% |
-| 36 h | **empirical_gfs** | **1.84** | **1.30** | **2.24** | **0.123** | **35%** |
+| 36 h | empirical_gfs | 1.83 | 1.29 | 2.24 | 0.123 | 35% |
+| 36 h | lamp | 1.79 | 1.26 | 2.22 | 0.122 | 35% |
+| 36 h | **lamp_obs** | **1.68** | **1.18** | **2.16** | **0.118** | **36%** |
 | 24 h | climatology | 6.96 | 4.88 | 3.57 | 0.204 | 7% |
 | 24 h | naive sigma = 3 | 2.00 | 1.47 | 2.42 | 0.131 | 32% |
-| 24 h | normal + spread | 1.72 | 1.20 | 2.16 | 0.119 | 39% |
-| 24 h | **empirical_gfs** | **1.68** | **1.17** | **2.15** | 0.119 | 39% |
+| 24 h | normal + spread | 1.72 | 1.20 | 2.15 | 0.119 | 39% |
+| 24 h | empirical_gfs | 1.68 | 1.17 | 2.15 | 0.119 | 39% |
+| 24 h | lamp | 1.62 | 1.13 | **2.10** | **0.117** | **41%** |
+| 24 h | **lamp_obs** | **1.61** | **1.12** | 2.11 | **0.117** | 40% |
 | 12 h | climatology | 6.95 | 4.87 | 3.57 | 0.203 | 6% |
 | 12 h | naive sigma = 3 | 2.63 | 1.86 | 2.65 | 0.142 | 22% |
 | 12 h | normal + spread | 1.88 | 1.39 | 2.38 | 0.127 | 34% |
-| 12 h | **empirical_gfs** | **1.71** | **1.23** | **2.22** | **0.120** | **40%** |
+| 12 h | empirical_gfs | 1.71 | 1.22 | 2.21 | 0.120 | 41% |
+| 12 h | lamp | 1.47 | 1.03 | 2.03 | 0.111 | 45% |
+| 12 h | **lamp_obs** | **1.26** | **0.88** | **1.88** | **0.100** | **54%** |
 
-RPS is the ranked probability score (discrete CRPS, in F). Bin Brier is the mean squared error of the six bin probabilities. All are "lower is better"; a forecaster who always says 1/6 scores a Bin Brier of 0.139.
+`lamp` is `empirical_gfs` plus the LAMP covariate; `lamp_obs` adds the observation covariates and the observed floor. RPS is the ranked probability score (discrete CRPS, in F). Bin Brier is the mean squared error of the six bin probabilities. All are "lower is better"; a forecaster who always says 1/6 scores a Bin Brier of 0.139. The 30 h and 18 h leads are in `reports/RESULTS.md`.
 
 Reading the table:
 - The fitted model beats the fixed-sigma placeholder on every score at every lead.
 - At day-ahead leads the error families are within noise of each other once sigma depends on spread. The choice of family matters at 12 h, where errors are skewed.
+- LAMP helps at every lead. The observations add little at 24 h and a lot at 36 h, 18 h and 12 h, where a recent reading or a verified high is fresh.
 
 **Calibration** of the default model, all leads and bins pooled:
 
 | Forecast probability | Cases | Mean forecast | Observed frequency |
 | --- | --- | --- | --- |
-| 0 to 0.1 | 4,850 | 0.034 | 0.033 |
-| 0.1 to 0.2 | 2,330 | 0.148 | 0.146 |
-| 0.2 to 0.3 | 2,138 | 0.250 | 0.258 |
-| 0.3 to 0.4 | 1,672 | 0.342 | 0.373 |
-| 0.4 to 0.5 | 524 | 0.435 | 0.399 |
-| 0.5 to 0.6 | 74 | 0.533 | 0.378 |
-| above 0.6 | 79 | 0.77 | 0.44 |
+| 0 to 0.1 | 5,578 | 0.028 | 0.027 |
+| 0.1 to 0.2 | 1,786 | 0.148 | 0.146 |
+| 0.2 to 0.3 | 1,514 | 0.250 | 0.242 |
+| 0.3 to 0.4 | 1,623 | 0.349 | 0.383 |
+| 0.4 to 0.5 | 843 | 0.442 | 0.454 |
+| 0.5 to 0.6 | 186 | 0.532 | 0.419 |
+| 0.6 to 0.9 | 105 | 0.74 | 0.55 |
+| above 0.9 | 32 | 0.98 | 1.00 |
 
-Below 0.5, where 98% of the cases are, forecasts and frequencies agree within about 4 points. Above 0.5 the model is overconfident: when it says 53% the bin happens 38% of the time, and its rare calls above 60% come true less than half the time. Any probability above one half from this model must be shrunk before it is used.
+Below 0.5, where 97% of the cases are, forecasts and frequencies agree within about 4 points. Between 0.5 and 0.9 the model is overconfident: when it says 53% the bin happens 42% of the time, and its calls between 60% and 90% come true about half the time. Day-ahead, these are mostly open-ended tail bins on days when a front arrives earlier than the guidance says. On the event day they also come from the observed floor: the official high is read from continuous data and often ends a degree above the warmest hourly report, so piling the probability on the floor value is too sharp. Any probability between one half and 0.9 from this model must be shrunk before it is used.
 
 ## 5. Validation against the market
 The model being skilful against outcomes says nothing about whether it beats Kalshi. `src.kalshi_history` and `src.market_backtest` test that directly.
 
 **Prices.** Kalshi publishes hourly candlesticks with the closing bid and ask of every market, back to 2021. For each of the 365 cold-season events from 2023-11-01 to 2026-11-30 we take the bid/ask standing at five decision times: 11:00, 16:00 and 22:00 EST on the day before the target day (D-1), and 04:00 and 10:00 EST on the target day (D). Markets open at 10:00 EST on D-1. A quote is the close of the last candle that ended at or before the decision time, never a later one.
 
-**Model at the same moment.** At each decision time the model uses the newest NBM run whose nominal time is at least 2 hours earlier (bulletins are public well within that), re-fitted on days verified before that run.
+**Model at the same moment.** At each decision time the model uses the newest NBM run whose nominal time is at least 2 hours earlier (bulletins are public well within that), re-fitted on days verified before that run. The observed floor uses the thermometer readings up to 15 minutes before the decision time.
 
 **Market probability.** Bid/ask midpoint of each bin, rescaled so the six sum to 1.
 
@@ -110,23 +143,25 @@ The model being skilful against outcomes says nothing about whether it beats Kal
 
 Brier score per contract bin, tightly quoted events (lower is better):
 
-| Decision time (EST) | Events | Climatology | Raw NBM, sigma = 3 | Model | Market | Blend |
-| --- | --- | --- | --- | --- | --- | --- |
-| D-1 11:00 | 194 | 0.208 | 0.135 | 0.124 | **0.112** | 0.114 |
-| D-1 16:00 | 225 | 0.209 | 0.135 | 0.124 | **0.115** | 0.115 |
-| D-1 22:00 | 223 | 0.211 | 0.134 | 0.119 | **0.108** | 0.109 |
-| D 04:00 | 168 | 0.209 | 0.134 | 0.117 | **0.090** | 0.092 |
-| D 10:00 | 233 | 0.206 | 0.144 | 0.121 | **0.087** | 0.088 |
+| Decision time (EST) | Events | Climatology | Raw NBM, sigma = 3 | Earlier model | Model | Market | Blend |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| D-1 11:00 | 194 | 0.208 | 0.135 | 0.123 | 0.118 | **0.112** | 0.113 |
+| D-1 16:00 | 225 | 0.209 | 0.135 | 0.123 | 0.121 | **0.115** | 0.115 |
+| D-1 22:00 | 223 | 0.211 | 0.134 | 0.119 | 0.115 | **0.108** | 0.108 |
+| D 04:00 | 168 | 0.209 | 0.134 | 0.117 | 0.101 | **0.090** | 0.090 |
+| D 10:00 | 233 | 0.206 | 0.144 | 0.121 | 0.096 | 0.087 | **0.086** |
 
-All events, including the thin early ones: model 0.121, market 0.119, blend 0.116 at D-1 16:00.
+"Earlier model" is `empirical_gfs` (NBM and GFS only, no observations); "Model" is `lamp_obs`. All events, including the thin early ones: model 0.119, market 0.119, blend 0.116 at D-1 16:00.
 
 What this says, plainly:
-- **The market is better than the model at every decision time.** At D-1 16:00 the paired difference in Brier (model minus market) is +0.0090, 95% bootstrap interval +0.0040 to +0.0141 over 225 events; the market has the lower Brier on 66% of days. In the most liquid full season, 2025-26, the gap is +0.0123 (+0.0072 to +0.0175).
-- **The gap grows on the event day**, because the market sees the morning's temperatures and the model does not. Betting on the event day with this model is not defensible.
-- **Blending does not beat the market either.** The blend is a linear pool whose market weight is re-estimated for every day from earlier tightly quoted events only. That weight ends at 0.85 to 1.0, and the blend is within noise of the market (difference +0.0006, interval -0.0011 to +0.0022).
+- **The market is still better than the model at every decision time.** At D-1 16:00 the paired difference in Brier (model minus market) is +0.0067, 95% bootstrap interval +0.0017 to +0.0117 over 225 events; the market has the lower Brier on 60% of days. In the most liquid full season, 2025-26, the gap is +0.0078 (+0.0024 to +0.0134).
+- **The new covariates close part of the gap**: 46% of it at D-1 11:00, 22% at D-1 16:00, 40% at D-1 22:00, 60% at D 04:00 and 74% at D 10:00. At D-1 16:00 the improvement over the earlier model is -0.0019 (-0.0042 to +0.0003) over all events and -0.0033 (-0.0062 to -0.0005) in the hold-out period; almost all of it comes from LAMP. On the event day it comes mainly from the observed floor and the nowcast error.
+- **Blending is within noise of the market.** The blend is a linear pool whose market weight is re-estimated for every day from earlier tightly quoted events only. That weight now ends at 0.70 to 0.85 (it was 0.85 to 1.0 with the earlier model), so the model carries some information the price does not, but the blend's score is not distinguishable from the market's (D-1 16:00: +0.0006, interval -0.0013 to +0.0024; D 10:00: -0.0006, interval -0.0024 to +0.0012).
 - The model only looks competitive in the first season, when quotes were wide and few people traded.
 
-So the edge hypothesis "NBM plus a fitted error model is sharper than Kalshi's price" is not supported by the data. The likely reason is information: the market also prices in higher-resolution and more recent guidance than the two bulletins this model reads.
+**Where the gap is.** Before the covariates were added, the earlier model was taken apart at D-1 16:00. The market-implied mean was closer to the outcome than the model's (mean absolute error 1.47 F against 1.73 F). Giving the model the market's centre while keeping its own width reproduced the market's Brier score; changing the width did nothing. The 27 days (12%) on which the two centres differed by more than 1.5 F carried 42% of the gap, and on 23 of them the model was too warm, mostly ahead of a front. So the difference is information about the centre on a minority of days, not the shape of the distribution, which is why the new covariates all act on the centre.
+
+So the edge hypothesis "public guidance plus a fitted error model is sharper than Kalshi's price" is not supported by the data. The market also prices in higher-resolution guidance (HRRR, ECMWF) and forecaster judgement that this model does not read.
 
 ## 6. From probabilities to bets
 `src.betting` holds the rule; `src.daily_bet` applies it to the live market; `src.market_backtest` replays it on history.
@@ -144,12 +179,15 @@ All parameters live in `Strategy`. The repository ships neutral example values (
 **How the rule is evaluated.** `market_backtest` places at most one bet per past event and settles it at the real outcome, reports hit rate against stated win probability, return on stake with a bootstrap interval, the Brier score of the bets, a sensitivity grid over the main parameters, and a replay of the five-bet game on every historical two-week window. Results are split at 2025-11-01: parameters are meant to be chosen on earlier events and checked on later ones. The parameters proposed for the team were written after seeing the whole table, so the later period is not a clean hold-out and is not presented as one.
 
 ## 7. Limitations
-- **No intraday observations.** The model knows forecasts, not what the thermometer has already read today. On the event day the market does. `predict --observed-max-so-far` only removes outcomes that are already impossible. Probabilities are most trustworthy the day before.
-- **No demonstrated edge over the market.** Section 5: the market scores better than the model, and a blend does not beat the market. A back-test profit of the betting rule, where one appears, is not statistically distinguishable from zero.
-- **Two guidance sources.** The model reads the NBM bulletin and GFS MOS. It does not use NAM or ECMWF guidance, hourly-updating guidance (LAMP, HRRR) or observations, all of which the market can price in.
+- **No demonstrated edge over the market.** Section 5: the market scores better than the model, and a blend is not distinguishable from the market. A back-test profit of the betting rule, where one appears, is not statistically distinguishable from zero.
+- **Overconfident above one half.** Section 4: probabilities between 0.5 and 0.9 come true less often than stated, day-ahead in the open-ended tail bins and on the event day at the observed floor.
+- **Hourly readings, not the official running maximum.** The observed floor is built from hourly reports. The official high comes from continuous data and can be a degree or two higher, and special reports are in whole degrees Celsius. On the event day the market sees the same sensor at higher frequency. Probabilities are most trustworthy the day before.
+- **Guidance not used.** The model reads the NBM bulletin, GFS MOS and LAMP. It does not use ECMWF or HRRR guidance or the NWS forecaster's own forecast, all of which the market can price in. NAM MOS was tested and dropped.
+- **Covariates chosen on the full sample.** Each coefficient is fitted on earlier days only, but which covariates to include was decided after looking at scores for the whole period.
+- **LAMP archive.** Before recent months the archive holds four LAMP runs a day, so in the back-test LAMP is sometimes several hours older than what was really available; live, the newest run is used. A local `.env` written before LAMP was added must list `LAV` in `MOS_MODELS`.
 - **Quotes, not fills.** Back-test prices are the best bid/ask at the end of an hour. Size at that price is not checked; the course game has no size limit, a real account does.
 - **Sample size.** About 450 training days per fit, 390 validation days and 225 tightly quoted market days. Differences in the third decimal are not meaningful.
-- **Model upgrades.** The NBM changes over time; the 5-year window mixes versions.
+- **Model upgrades.** The NBM and LAMP change over time; the 5-year window mixes versions.
 - **One season validated.** The headline numbers are for Nov-Feb, the season of the betting window. Other months can be scored with `--months all`.
 - **Tails.** Bust days (errors of 6 F or more, about 3% of days) drive most of the log-score loss. The empirical family widens the tails but cannot anticipate a specific bust.
 

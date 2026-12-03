@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from src import evaluation as ev
-from src.build_dataset import attach_second_opinion, build_forecast_pairs, settlement_check
+from src.build_dataset import attach_covariates, attach_second_opinion, build_forecast_pairs, settlement_check
 from src.climatology import climatology_distribution, climatology_sample
 from src.predict import kalshi_event_ticker, predict_target
 from src.probability_model import HighDistribution, default_bins
@@ -58,7 +58,7 @@ def _daily(observed, model, lead, noise_sd, seed, run_hour=0):
 def pairs_and_observed():
     observed = _observed()
     daily = pd.concat([_daily(observed, "NBS", 24, 2.0, 1), _daily(observed, "GFS", 30, 3.0, 2)])
-    return attach_second_opinion(build_forecast_pairs(daily, observed)), observed
+    return attach_covariates(build_forecast_pairs(daily, observed)), observed
 
 
 def test_pairs_combine_forecasts_and_attach_only_published_second_opinions(pairs_and_observed):
@@ -94,6 +94,8 @@ def test_predict_target_uses_latest_run_and_removes_bias(pairs_and_observed):
     assert conditioned["distribution"].temps.min() == run["forecast_f"] + 3
     with pytest.raises(ValueError):
         predict_target(live, "2026-06-01")
+    with pytest.raises(ValueError, match="src.build_dataset"):     # a pairs table from before the covariates existed
+        predict_target(live.drop(columns="opinion_lav_f"), "2025-12-20")
 
 
 def test_settlement_check_and_event_ticker():

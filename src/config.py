@@ -27,8 +27,13 @@ STANDARD_UTC_OFFSET_HOURS = int(os.getenv("STANDARD_UTC_OFFSET_HOURS", "-5"))
 # --- Forecast guidance -------------------------------------------------------
 MOS_STATION = os.getenv("MOS_STATION", "KNYC")
 # NBS = National Blend of Models short-range text bulletin (primary guidance).
-# GFS = GFS MOS (MAV). Both are archived by the Iowa Environmental Mesonet.
-MOS_MODELS = tuple(os.getenv("MOS_MODELS", "NBS,GFS").split(","))
+# GFS = GFS MOS (MAV). All are archived by the Iowa Environmental Mesonet.
+# LAV = LAMP, the short-range guidance that is refreshed with the latest
+# observations. (NAM MOS was tried as well: it added nothing and its archive
+# stops in November 2026.)
+MOS_MODELS = tuple(os.getenv("MOS_MODELS", "NBS,GFS,LAV").split(","))
+# The same thermometer as CLI_STATION in the IEM hourly (ASOS) archive.
+ASOS_STATION = os.getenv("ASOS_STATION", "NYC")
 
 # --- Market ------------------------------------------------------------------
 KALSHI_SERIES_TICKER = os.getenv("KALSHI_SERIES_TICKER", "KXHIGHNY")

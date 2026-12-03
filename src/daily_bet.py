@@ -15,7 +15,8 @@ Rehearsal (no real bet, separate files, works before the betting window)::
 
 What one run does
 -----------------
-1. pulls the newest NBM / GFS guidance and the live Kalshi book of the event,
+1. pulls the newest NBM / GFS / LAMP guidance, the latest hourly thermometer
+   readings and the live Kalshi book of the event,
 2. computes the model's six bin probabilities and blends them with the
    market's (``Strategy.market_weight``),
 3. prices both sides of every bin at the ask, sizes them with fractional
@@ -41,10 +42,10 @@ import pandas as pd
 
 from src import betting
 from src import data_sources as ds
-from src.build_dataset import PRIMARY_MODEL, SECONDARY_MODEL, load_observed, load_pairs
+from src.build_dataset import OPINION_LABELS, load_observed, load_pairs
 from src.config import (BET_EMAIL_TO, BET_WINDOW_END, BET_WINDOW_START, BETS_DIR, CLI_STATION, KALSHI_EVENT_SLUG, KALSHI_SERIES_TICKER,
-                        LAST_TARGET_DATE, MOS_STATION, NYC_TIMEZONE, TEAM_NAME)
-from src.predict import kalshi_event_ticker, latest_forecast_rows, predict_target
+                        LAST_TARGET_DATE, NYC_TIMEZONE, TEAM_NAME)
+from src.predict import fetch_live_runs, kalshi_event_ticker, latest_forecast_rows, predict_target, refresh_hourly_obs
 from src.probability_model import bin_probabilities
 
 BET_LOG_COLUMNS = [
@@ -133,7 +134,10 @@ def analyse_event(pairs: pd.DataFrame, markets: pd.DataFrame, target: pd.Timesta
 def rationale(analysis: dict, strategy: betting.Strategy) -> str:
     bet, run, dist = analysis["bet"], analysis["run"], analysis["distribution"]
     yes_prob = bet["win_prob"] if bet["side"] == "YES" else 1 - bet["win_prob"]
-    text = (f"NBM {run['runtime_utc']:%m-%d %H}Z forecasts {run['forecast_f']:.0f}F; after bias and spread correction the model "
+    others = ", ".join(f"{label} {run['forecast_f'] + run[column]:.0f}F" for column, label in OPINION_LABELS.items()
+                       if pd.notna(run.get(column)))
+    text = (f"NBM {run['runtime_utc']:%m-%d %H}Z forecasts {run['forecast_f']:.0f}F{f' ({others})' if others else ''}; after "
+            f"correcting for bias, the other guidance and the thermometer readings so far, the model "
             f"puts the high at {dist.mean:.1f}F (sd {dist.std:.1f}F). For '{bet['label']}' the model says "
             f"{bet['model_prob_yes']:.0%}, the market mid says {bet['market_prob_yes']:.0%}; our blended probability for YES is "
             f"{yes_prob:.0%} (market weight {strategy.market_weight:.2f}). Buying {bet['side']} at {bet['price']:.2f} "
@@ -331,8 +335,7 @@ def main(argv=None):
         print("(rehearsal; a real bet would be refused because " + "; ".join(problems) + ")")
 
     pairs, observed = load_pairs(), load_observed()
-    live = [ds.fetch_latest_mos(MOS_STATION, model) for model in (PRIMARY_MODEL, SECONDARY_MODEL)]
-    pairs = latest_forecast_rows(pairs, live, observed)
+    pairs = latest_forecast_rows(pairs, fetch_live_runs(), observed, refresh_hourly_obs())
     markets = ds.fetch_kalshi_markets(KALSHI_SERIES_TICKER, event_ticker=event)
     if len(markets) < 2:
         raise SystemExit(f"Kalshi has no open market for {event} yet (markets open at 10:00 ET the day before).")

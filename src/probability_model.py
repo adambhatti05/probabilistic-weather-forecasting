@@ -134,6 +134,13 @@ class HighDistribution:
             raise ValueError("No probability mass at or above floor_f")
         return HighDistribution(self.temps[mask], self.probs[mask])
 
+    def floored_at(self, floor_f) -> "HighDistribution":
+        """``truncated_below`` that tolerates a missing floor (None or NaN) and
+        a floor above everything the distribution allows (returns ``self``)."""
+        if floor_f is None or not np.isfinite(float(floor_f)) or self.probs[self.temps >= floor_f].sum() <= 0:
+            return self
+        return self.truncated_below(float(floor_f))
+
     def to_frame(self, min_prob: float = 0.0) -> pd.DataFrame:
         frame = pd.DataFrame({"temperature_f": self.temps, "probability": self.probs})
         return frame[frame["probability"] >= min_prob].reset_index(drop=True)

@@ -41,24 +41,29 @@ import pandas as pd
 
 from src import betting
 from src import evaluation as ev
-from src.build_dataset import PRIMARY_MODEL, load_observed, load_pairs
+from src.build_dataset import PRIMARY_MODEL, HourlyObs, load_hourly_obs, load_observed, load_pairs
 from src.climatology import climatology_distribution
 from src.config import BASELINE_FORECAST_STD_F, PROCESSED_DATA_DIR
 from src.error_model import ForecastErrorModel, select_training
 from src.kalshi_history import DECISION_TIMES, load_quotes
 from src.predict import DEFAULT_SPEC, MIN_TRAIN
 from src.probability_model import HighDistribution, bin_probabilities, bins_partition_integers
-from src.validate_model import issue_date
+from src.validate_model import FITTED_SPECS, issue_date
 
 RUN_DELAY_HOURS = 2.0      # an NBM text bulletin is public well within 2 h of its nominal run time
+OBS_DELAY_MINUTES = 15  # an hourly report is public within minutes of its time stamp
 HOLDOUT_START = "2025-11-01"  # rule parameters may be tuned before this date, never after
 BLEND_GRID = np.round(np.linspace(0, 1, 21), 2)
 MIN_BLEND_HISTORY = 60     # events needed before the blend weight is estimated
 MIN_CALIBRATION_COUNT = 15 # reliability points with fewer cases are noise and are not drawn
 TIGHT_SPREAD = 0.10        # an event is "tightly quoted" when no bin's bid/ask spread exceeds this
 PROB_FLOOR = 0.005         # log score floor: half a cent, the smallest quote there is
-SOURCES = ("model", "market", "blend", "naive_sd3", "climatology")
-COLORS = {"model": "#257de0", "market": "#f47230", "blend": "#00b894"}
+# "model_basic" is the earlier specification (NBM and GFS only, no thermometer
+# readings); it is kept in every table to show what the extra data bought.
+SOURCES = ("model", "model_basic", "market", "blend", "naive_sd3", "climatology")
+BASIC_SPEC = FITTED_SPECS["empirical_gfs"]
+COLORS = {"model": "#257de0", "market": "#f47230", "blend": "#00b894", "model_basic": "#8a8f98"}
+LABELS = {"model": "model", "market": "market", "blend": "blend", "model_basic": "earlier model (NBM + GFS only)"}
 
 
 # --------------------------------------------------------------------------- #
@@ -83,12 +88,20 @@ def complete_quote_groups(quotes: pd.DataFrame):
 
 def build_comparison(pairs: pd.DataFrame, observed: pd.DataFrame, quotes: pd.DataFrame, spec: dict | None = None,
                      delay_hours: float = RUN_DELAY_HOURS, season_window_days: int = 45,
-                     lookback_years: float = 5.0, min_train: int = MIN_TRAIN) -> pd.DataFrame:
-    """One row per (event, decision time, bin): model, baselines, market, outcome."""
+                     lookback_years: float = 5.0, min_train: int = MIN_TRAIN,
+                     hourly_obs: pd.DataFrame | None = None) -> pd.DataFrame:
+    """One row per (event, decision time, bin): model, baselines, market, outcome.
+
+    With ``hourly_obs`` and a model that uses the observed floor, a decision
+    taken on the event day itself also knows the highest reading up to the
+    decision (``observed_so_far_f``): the high cannot end below it, so the
+    model's distribution is cut off there.
+    """
     spec = DEFAULT_SPEC if spec is None else spec
     nbs = pairs[(pairs["model"] == PRIMARY_MODEL) & pairs["forecast_f"].notna()]
     verified = nbs[nbs["observed_f"].notna()]
     runs_by_target = {day: group for day, group in nbs.groupby("target_date")}
+    hourly = HourlyObs(hourly_obs) if hourly_obs is not None and len(hourly_obs) else None
     fits, climatologies, frames = {}, {}, []
     for event, decision, bins in complete_quote_groups(quotes):
         target, decision_utc = bins["target_date"].iloc[0], bins["decision_utc"].iloc[0]
@@ -103,17 +116,22 @@ def build_comparison(pairs: pd.DataFrame, observed: pd.DataFrame, quotes: pd.Dat
             if len(train) < min_train:
                 fits[key] = None
             else:
-                model = ForecastErrorModel(**spec).fit(train["forecast_f"], train["observed_f"], train["spread_f"],
-                                                       second_opinion_f=train.get("second_opinion_f"))
+                model = ForecastErrorModel(**spec).fit_frame(train)
+                basic = model if spec == BASIC_SPEC else ForecastErrorModel(**BASIC_SPEC).fit_frame(train)
                 if as_of not in climatologies:
                     climatologies[as_of] = climatology_distribution(observed, as_of)
                 raw = run["fcst_max_f"] if np.isfinite(run["fcst_max_f"]) else run["forecast_f"]
-                fits[key] = (model.predict(run["forecast_f"], run["spread_f"], run.get("second_opinion_f")),
+                fits[key] = (model.predict_row(run), basic.predict_row(run),
                              HighDistribution.from_normal(raw, BASELINE_FORECAST_STD_F), climatologies[as_of], len(train))
         if fits[key] is None:
             continue
-        dist, naive, climatology, n_train = fits[key]
+        dist, basic, naive, climatology, n_train = fits[key]
+        seen = np.nan
+        if hourly is not None and spec.get("use_observed_floor"):
+            seen = float(hourly.max_so_far([target], [decision_utc - pd.Timedelta(minutes=OBS_DELAY_MINUTES)])[0])
+            dist = dist.floored_at(seen)
         table = bin_probabilities(dist, bins).rename(columns={"model_prob": "model"})
+        table["model_basic"] = bin_probabilities(basic, bins)["model_prob"].to_numpy()
         table["naive_sd3"] = bin_probabilities(naive, bins)["model_prob"].to_numpy()
         table["climatology"] = bin_probabilities(climatology, bins)["model_prob"].to_numpy()
         table["market"] = betting.market_implied_probabilities(table["yes_bid"], table["yes_ask"])
@@ -121,7 +139,7 @@ def build_comparison(pairs: pd.DataFrame, observed: pd.DataFrame, quotes: pd.Dat
         table["event_max_spread"] = float((table["yes_ask"] - table["yes_bid"]).max())
         table["run_utc"], table["lead_hours"] = run["runtime_utc"], int(run["lead_hours"])
         table["forecast_f"], table["model_mean_f"], table["n_train"] = run["forecast_f"], dist.mean, n_train
-        table["observed_f"] = run["observed_f"]
+        table["observed_f"], table["observed_so_far_f"] = run["observed_f"], seen
         frames.append(table)
     if not frames:
         raise ValueError("No event could be compared; run src.build_dataset and src.kalshi_history first")
@@ -200,7 +218,7 @@ def event_scores(comparison: pd.DataFrame, sources=SOURCES) -> pd.DataFrame:
         row = {"decision": decision, "target_date": target, "lead_hours": group["lead_hours"].iloc[0], "n_bins": len(group),
                "max_spread": group["event_max_spread"].iloc[0] if "event_max_spread" in group else np.nan}
         outcome = group["outcome"].to_numpy()
-        for source in sources:
+        for source in (name for name in sources if name in group):
             probs = group[source].to_numpy()
             row[f"brier_{source}"] = float(np.mean((probs - outcome) ** 2))
             row[f"log_{source}"] = float(-np.log(np.clip(probs[outcome == 1].sum(), PROB_FLOOR, 1)))
@@ -213,7 +231,7 @@ def score_table(scores: pd.DataFrame, sources=SOURCES) -> pd.DataFrame:
     for decision in DECISION_TIMES:
         group = scores[scores["decision"] == decision]
         for source in sources:
-            if len(group):
+            if len(group) and f"brier_{source}" in group:
                 rows.append({"decision": decision, "source": source, "events": len(group),
                              "median_lead_h": float(group["lead_hours"].median()),
                              "brier": group[f"brier_{source}"].mean(), "log_score": group[f"log_{source}"].mean()})
@@ -232,9 +250,11 @@ def bootstrap_mean_ci(values, n_boot: int = 4000, level: float = 0.95, seed: int
     return float(values.mean()), float(np.quantile(means, tail)), float(np.quantile(means, 1 - tail))
 
 
-def score_differences(scores: pd.DataFrame, pairs=(("model", "market"), ("blend", "market"))) -> pd.DataFrame:
+def score_differences(scores: pd.DataFrame,
+                      pairs=(("model", "market"), ("blend", "market"), ("model", "model_basic"))) -> pd.DataFrame:
     """Paired score differences (first minus second; negative = first is better)."""
     rows = []
+    pairs = [(first, second) for first, second in pairs if f"brier_{first}" in scores and f"brier_{second}" in scores]
     periods = period_masks(scores["target_date"])
     for decision in DECISION_TIMES:
         for period, mask in periods.items():
@@ -455,9 +475,11 @@ def plot_scores(table: pd.DataFrame, path) -> None:
     plt, fig, ax = _axes((7.2, 4.2))
     decisions = [d for d in DECISION_TIMES if d in set(table["decision"])]
     x = np.arange(len(decisions))
-    for source in ("model", "market", "blend"):
+    for source in ("model_basic", "model", "market", "blend"):
         values = table[table["source"] == source].set_index("decision").reindex(decisions)["brier"]
-        ax.plot(x, values, marker="o", markersize=6, linewidth=2, color=COLORS[source], label=source)
+        if values.notna().any():
+            ax.plot(x, values, marker="o", markersize=6, linewidth=2, color=COLORS[source], label=LABELS[source],
+                    linestyle="--" if source == "model_basic" else "-")
     ax.set_xticks(x, decisions)
     ax.set(xlabel="Decision time (EST; D = target day)", ylabel="Brier score per bin (lower is better)",
            title="Model, market and blend against settled outcomes (tightly quoted events)")
@@ -517,7 +539,7 @@ def main(argv=None):
     pd.set_option("display.max_columns", 30)
 
     print("[1/4] Model probabilities at each decision time ...")
-    comparison = build_comparison(pairs, observed, quotes, delay_hours=args.delay_hours)
+    comparison = build_comparison(pairs, observed, quotes, delay_hours=args.delay_hours, hourly_obs=load_hourly_obs())
     comparison.to_csv(processed / "market_comparison.csv", index=False)
     agreement = settlement_agreement(comparison)
     agreement.to_csv(processed / "settlement_agreement.csv", index=False)

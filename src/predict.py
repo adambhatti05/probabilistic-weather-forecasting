@@ -9,7 +9,8 @@ Run with::
 
 What it does
 ------------
-1. pulls the newest NBM (NBS) and GFS MOS runs,
+1. pulls the newest guidance runs (NBM, GFS MOS, NAM MOS, LAMP) and the
+   latest hourly thermometer readings,
 2. fits the forecast-error model on past days at the same lead time and
    season (verified days only, so nothing here can peek at the answer),
 3. converts the forecast into a probability for each contract bin,
@@ -30,16 +31,16 @@ import numpy as np
 import pandas as pd
 
 from src import data_sources as ds
-from src.build_dataset import (PRIMARY_MODEL, SECONDARY_MODEL, attach_second_opinion, build_forecast_pairs,
-                               load_observed, load_pairs)
+from src.build_dataset import (COVARIATE_COLUMNS, OPINION_LABELS, PRIMARY_MODEL, attach_covariates, build_forecast_pairs,
+                               load_forecast_temps, load_hourly_obs, load_observed, load_pairs, primary_temps)
 from src.climatology import climatology_distribution
-from src.config import (KALSHI_SERIES_TICKER, MOS_STATION, NYC_LATITUDE, NYC_LONGITUDE, NYC_TIMEZONE,
-                        PROCESSED_DATA_DIR)
+from src.config import (ASOS_STATION, KALSHI_SERIES_TICKER, MOS_MODELS, MOS_STATION, NYC_LATITUDE, NYC_LONGITUDE,
+                        NYC_TIMEZONE, PROCESSED_DATA_DIR)
 from src.error_model import ForecastErrorModel, select_training
 from src.probability_model import HighDistribution, bin_probabilities, default_bins
-from src.validate_model import issue_date
+from src.validate_model import BEST_MODEL, FITTED_SPECS, issue_date
 
-DEFAULT_SPEC = {"family": "empirical", "use_spread": True, "use_second_opinion": True}
+DEFAULT_SPEC = FITTED_SPECS[BEST_MODEL]
 MIN_TRAIN = 60
 
 
@@ -48,15 +49,51 @@ def kalshi_event_ticker(series_ticker: str, target_date) -> str:
     return f"{series_ticker}-{pd.Timestamp(target_date):%y%b%d}".upper()
 
 
-def latest_forecast_rows(history: pd.DataFrame, live_raw: list[pd.DataFrame], observed: pd.DataFrame) -> pd.DataFrame:
-    """Merge freshly fetched runs into the archived pairs table (live rows win)."""
-    live_daily = [ds.mos_daily_high_forecasts(raw) for raw in live_raw if len(raw)]
+def fetch_live_runs(models=MOS_MODELS, station: str = MOS_STATION) -> list[pd.DataFrame]:
+    """Newest run of each guidance model. Only the primary one is required."""
+    runs = []
+    for model in models:
+        try:
+            runs.append(ds.fetch_latest_mos(station, model))
+        except Exception as exc:
+            if model == PRIMARY_MODEL:
+                raise
+            print(f"({model} latest run unavailable: {exc})")
+    return runs
+
+
+def refresh_hourly_obs(stored: pd.DataFrame | None = None, days: int = 3, station: str = ASOS_STATION) -> pd.DataFrame:
+    """Stored hourly readings plus the last few days fetched now."""
+    stored = load_hourly_obs() if stored is None else stored
+    today = pd.Timestamp(datetime.now(timezone.utc).date())
+    try:
+        recent = ds.fetch_iem_asos(station, today - pd.Timedelta(days=days), today + pd.Timedelta(days=2))
+    except Exception as exc:
+        print(f"(hourly readings not refreshed: {exc})")
+        return stored
+    frames = [frame for frame in (stored, recent) if len(frame)]
+    if not frames:
+        return stored
+    return pd.concat(frames, ignore_index=True).drop_duplicates("valid_utc", keep="last").sort_values("valid_utc").reset_index(drop=True)
+
+
+def latest_forecast_rows(history: pd.DataFrame, live_raw: list[pd.DataFrame], observed: pd.DataFrame,
+                         hourly_obs: pd.DataFrame | None = None, temps: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Merge freshly fetched runs into the archived pairs table (live rows win)
+    and recompute every covariate, so the newest run is described exactly like
+    the runs the model was trained on."""
+    live_raw = [raw for raw in live_raw if len(raw)]
+    live_daily = [ds.mos_daily_high_forecasts(raw) for raw in live_raw]
     if not live_daily:
         return history
     live = build_forecast_pairs(pd.concat(live_daily, ignore_index=True), observed)
-    base = history.drop(columns=["second_opinion_f"], errors="ignore")
+    base = history.drop(columns=COVARIATE_COLUMNS, errors="ignore")
     merged = pd.concat([base, live], ignore_index=True).drop_duplicates(["model", "runtime_utc", "target_date"], keep="last")
-    return attach_second_opinion(merged)
+    hourly_obs = load_hourly_obs() if hourly_obs is None else hourly_obs
+    temps = load_forecast_temps() if temps is None else temps
+    live_temps = [primary_temps(raw) for raw in live_raw if (raw["model"] == PRIMARY_MODEL).any()]
+    temps = pd.concat([temps, *live_temps], ignore_index=True).drop_duplicates(["runtime_utc", "ftime_utc"], keep="last")
+    return attach_covariates(merged, hourly_obs, temps)
 
 
 def predict_target(pairs: pd.DataFrame, target_date, spec: dict | None = None, season_window_days: int = 45,
@@ -76,12 +113,14 @@ def predict_target(pairs: pd.DataFrame, target_date, spec: dict | None = None, s
     train = select_training(verified, as_of, target, int(run["lead_hours"]), season_window_days, lookback_years)
     if len(train) < MIN_TRAIN:
         raise ValueError(f"Only {len(train)} training days at lead {run['lead_hours']}h; run src.build_dataset first")
-    model = ForecastErrorModel(**spec).fit(train["forecast_f"], train["observed_f"], train["spread_f"],
-                                           second_opinion_f=train.get("second_opinion_f"))
-    dist = model.predict(run["forecast_f"], run["spread_f"], run.get("second_opinion_f"))
+    model = ForecastErrorModel(**spec)
+    missing = [name for name in model.covariate_names if name not in train.columns]
+    if missing:
+        raise ValueError(f"forecast_pairs.csv has no {', '.join(missing)}; run `python -m src.build_dataset` to rebuild it")
+    dist = model.fit_frame(train).predict_row(run)
     if observed_max_so_far is not None:
         # The day's high can only go up from what has already been measured.
-        dist = dist.truncated_below(observed_max_so_far)
+        dist = dist.floored_at(observed_max_so_far)
     return {"target_date": target, "distribution": dist, "model": model, "run": run, "n_train": len(train),
             "train_last_day": train["target_date"].max()}
 
@@ -110,8 +149,7 @@ def main(argv=None):
         parser.error("--observed-max-so-far needs exactly one --date")
 
     if not args.offline:
-        live = [ds.fetch_latest_mos(MOS_STATION, model) for model in (PRIMARY_MODEL, SECONDARY_MODEL)]
-        pairs = latest_forecast_rows(pairs, live, observed)
+        pairs = latest_forecast_rows(pairs, fetch_live_runs(), observed, refresh_hourly_obs())
         try:  # keep an honest archive of the official NWS forecast as a by-product
             nws = ds.fetch_nws_daily_high_forecast(NYC_LATITUDE, NYC_LONGITUDE, NYC_TIMEZONE)
             ds.append_forecast_snapshot(nws, processed / "nws_forecast_log.csv", source="nws_hourly_point_forecast")
@@ -147,7 +185,8 @@ def main(argv=None):
         print(f"\n=== {target:%a %Y-%m-%d} | NBM run {run['runtime_utc']:%Y-%m-%d %H}Z, lead {int(run['lead_hours'])}h ===")
         second = run.get("second_opinion_f")
         print(f"NBM forecast {run['forecast_f']:.0f}F (spread {run['spread_f']:.0f}F)"
-              + (f", GFS MOS {run['forecast_f'] + second:.0f}F" if pd.notna(second) else "")
+              + "".join(f", {label} {run['forecast_f'] + run[column]:.0f}F" for column, label in OPINION_LABELS.items()
+                        if pd.notna(run.get(column)))
               + (f", NWS point forecast {nws.loc[nws['date'] == target, 'forecast_high_f'].iloc[0]:.0f}F"
                  if nws is not None and (nws["date"] == target).any() else ""))
         print(f"Model: mean {dist.mean:.1f}F, sd {dist.std:.1f}F, 80% interval {dist.quantile(0.1)}-{dist.quantile(0.9)}F "

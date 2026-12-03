@@ -19,6 +19,12 @@ normal        fitted bias + sigma that grows with NBM ensemble spread, Normal
 student_t     same, Student-t errors
 empirical     same, kernel-smoothed empirical error distribution
 empirical_gfs empirical + GFS MOS as a second opinion on the mean
+lamp          empirical_gfs + LAMP as another second opinion
+lamp_obs      lamp + what the thermometer has said so far: how the forecast
+              moved since the previous run, how warm or cold the air is
+              running against the forecast, the error on the latest known
+              daily high, and (on the target day) the high measured so far.
+              This is the model the live tools use.
 
 Scores (all "lower is better" except coverage and hit rate)
 -----------------------------------------------------------
@@ -32,6 +38,7 @@ top_bin_hit    how often the most likely bin is the one that happened
 from __future__ import annotations
 
 import argparse
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -44,13 +51,21 @@ from src.config import BASELINE_FORECAST_STD_F, PROCESSED_DATA_DIR, STANDARD_UTC
 from src.error_model import ForecastErrorModel, select_training
 from src.probability_model import HighDistribution, bin_probabilities, bins_partition_integers, default_bins
 
+GUIDANCE_COVARIATES = ("opinion_lav_f",)
+OBSERVED_COVARIATES = ("trend_f", "nowcast_error_f", "recent_high_error_f", "warming_f")
 FITTED_SPECS = {
     "normal_const": {"family": "normal", "use_spread": False},
     "normal": {"family": "normal", "use_spread": True},
     "student_t": {"family": "student_t", "use_spread": True},
     "empirical": {"family": "empirical", "use_spread": True},
     "empirical_gfs": {"family": "empirical", "use_spread": True, "use_second_opinion": True},
+    # + LAMP as a further second opinion
+    "lamp": {"family": "empirical", "use_spread": True, "use_second_opinion": True, "covariates": GUIDANCE_COVARIATES},
+    # + how the forecast moved and how it compares with the thermometer so far
+    "lamp_obs": {"family": "empirical", "use_spread": True, "use_second_opinion": True,
+                 "covariates": GUIDANCE_COVARIATES + OBSERVED_COVARIATES, "ridge": 0.3, "use_observed_floor": True},
 }
+BEST_MODEL = "lamp_obs"  # the specification the live tools and the market back-test use
 DEFAULT_LEADS = (36, 30, 24, 18, 12)
 COLD_SEASON = (11, 12, 1, 2)
 
@@ -105,7 +120,8 @@ def rolling_validation(pairs: pd.DataFrame, observed: pd.DataFrame, start, end=N
         if months is not None:
             cases = cases[cases["target_date"].dt.month.isin(months)]
         cases = cases.drop_duplicates("target_date", keep="last")
-        for case in cases.itertuples(index=False):
+        for record in cases.to_dict("records"):
+            case = SimpleNamespace(**record)
             as_of = issue_date(case.runtime_utc)
             train = select_training(verified, as_of, case.target_date, lead, season_window_days, lookback_years)
             if len(train) < min_train:
@@ -119,9 +135,7 @@ def rolling_validation(pairs: pd.DataFrame, observed: pd.DataFrame, start, end=N
                 "naive_sd3": HighDistribution.from_normal(raw_forecast, BASELINE_FORECAST_STD_F),
             }
             for name, spec in specs.items():
-                fitted = ForecastErrorModel(**spec).fit(train["forecast_f"], train["observed_f"], train["spread_f"],
-                                                        second_opinion_f=train.get("second_opinion_f"))
-                dists[name] = fitted.predict(case.forecast_f, case.spread_f, getattr(case, "second_opinion_f", None))
+                dists[name] = ForecastErrorModel(**spec).fit_frame(train).predict_row(record)
             for name, dist in dists.items():
                 rows.append({"target_date": case.target_date, "lead_hours": lead, "model_name": name,
                              "observed_f": case.observed_f, "forecast_f": case.forecast_f, "spread_f": case.spread_f,
@@ -197,12 +211,12 @@ def main(argv=None):
     print(f"\nScored {scores['target_date'].nunique()} days from {scores['target_date'].min():%Y-%m-%d} "
           f"to {scores['target_date'].max():%Y-%m-%d}\n")
     print(summary.round(3).to_string())
-    print("\nReliability of the default model, empirical_gfs (all leads and contract bins pooled):")
-    print(pooled_calibration(scores, "empirical_gfs").round(3).to_string(index=False))
+    print(f"\nReliability of the default model, {BEST_MODEL} (all leads and contract bins pooled):")
+    print(pooled_calibration(scores, BEST_MODEL).round(3).to_string(index=False))
 
     scores.drop(columns=["bin_probs", "bin_outcomes"]).to_csv(processed / "validation_scores.csv", index=False)
     summary.to_csv(processed / "validation_summary.csv")
-    plot_calibration(scores, ["naive_sd3", "normal", "empirical_gfs"], processed / "validation_calibration.png")
+    plot_calibration(scores, ["naive_sd3", "empirical_gfs", BEST_MODEL], processed / "validation_calibration.png")
     print(f"\nSaved validation_scores.csv, validation_summary.csv and validation_calibration.png in {processed}/")
 
 

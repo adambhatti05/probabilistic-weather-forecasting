@@ -4,6 +4,7 @@ import pytest
 
 from src import daily_bet as db
 from src.betting import Strategy
+from src.build_dataset import COVARIATE_COLUMNS
 
 PROPOSAL = {
     "mode": "official", "status": "proposed", "proposed_at_utc": "2026-12-08T21:00:00Z", "email_sent_at_et": "",
@@ -86,6 +87,7 @@ def test_analyse_event_end_to_end_offline():
     pairs = pd.DataFrame({"model": "NBS", "runtime_utc": days - pd.Timedelta(hours=6), "target_date": days, "lead_hours": 30,
                           "forecast_f": forecast, "fcst_max_f": forecast, "fcst_hourly_max_f": forecast - 2, "spread_f": 2.0,
                           "n_hours": 8, "observed_f": observed, "second_opinion_f": 0.0})
+    pairs = pairs.assign(**{column: np.nan for column in COVARIATE_COLUMNS if column not in pairs})
     target = pd.Timestamp("2026-12-09")
     pairs = pd.concat([pairs, pd.DataFrame([{**pairs.iloc[-1].to_dict(), "runtime_utc": pd.Timestamp("2026-12-08 18:00"),
                                              "target_date": target, "forecast_f": 44.0, "fcst_max_f": 44.0, "observed_f": np.nan}])],

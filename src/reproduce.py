@@ -34,6 +34,7 @@ import pandas as pd
 
 from src import betting, build_dataset, kalshi_history, market_backtest, validate_model
 from src.config import PROCESSED_DATA_DIR
+from src.validate_model import BEST_MODEL
 
 REPORT_DIR = "reports"
 ARTIFACTS = [
@@ -77,7 +78,9 @@ def write_results(processed: Path, report: Path, strategy: betting.Strategy, str
     ]
     validation = read("validation_summary.csv")
     lines += ["## 1. Model against outcomes (rolling-origin validation)", "",
-              _markdown(validation[validation["model_name"].isin(["climatology", "naive_sd3", "empirical_gfs"])]), ""]
+              _markdown(validation[validation["model_name"].isin(["climatology", "naive_sd3", "empirical_gfs", BEST_MODEL])]), "",
+              f"`{BEST_MODEL}` is the model used everywhere below; `empirical_gfs` is the earlier version "
+              "(NBM and GFS only, no observations).", ""]
     if (processed / "settlement_agreement.csv").exists():
         lines += ["## 2. Does our truth series match Kalshi's settlements?", "", _markdown(read("settlement_agreement.csv")), ""]
     scores, differences = read("market_scores.csv"), read("market_score_differences.csv")
@@ -86,9 +89,11 @@ def write_results(processed: Path, report: Path, strategy: betting.Strategy, str
                           ("all", "All events (includes thin early markets with very wide quotes)")):
         part = scores[scores["quotes"] == quotes]
         pivot = part.pivot(index="decision", columns="source", values="brier").reindex(list(kalshi_history.DECISION_TIMES))
+        pivot = pivot[[source for source in market_backtest.SOURCES if source in pivot.columns]]
         pivot.insert(0, "events", part.groupby("decision")["events"].first())
         lines += [f"{title}:", "", _markdown(pivot.reset_index(), 4), ""]
-    lines += [f"Paired differences at {strategy.decision}, tightly quoted events (negative = first is better):", "",
+    lines += ["`model_basic` is the earlier model (NBM and GFS only, no thermometer readings).", "",
+              f"Paired differences at {strategy.decision}, tightly quoted events (negative = first is better):", "",
               _markdown(differences[(differences["decision"] == strategy.decision) & (differences["quotes"] == "tight")]
                         .drop(columns=["decision", "quotes"]), 4), ""]
     lines += ["## 4. Betting rule on past events", "", _markdown(read("bet_backtest_summary.csv")), ""]

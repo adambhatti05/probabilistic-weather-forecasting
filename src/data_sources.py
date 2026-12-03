@@ -267,8 +267,9 @@ def mos_daily_high_forecasts(raw: pd.DataFrame, utc_offset_hours: int = STANDARD
                        midnight-to-midnight climate day. Catches days whose
                        high happens at night, which the daytime max misses.
     fcst_spread_f      NBM ensemble standard deviation of the max (``xnd``).
-    n_hours            how many 3-hourly points fell inside the climate day
-                       (8 = the run covers the whole day).
+    n_hours            how many temperature points fell inside the climate
+                       day (8 = a 3-hourly run covers the whole day; hourly
+                       guidance such as LAMP has up to 24).
     lead_hours         hours from run time to 00Z after the target day
                        (7 PM EST on the target day).
     """
@@ -277,7 +278,8 @@ def mos_daily_high_forecasts(raw: pd.DataFrame, utc_offset_hours: int = STANDARD
     frame = raw.drop_duplicates(["model", "runtime", "ftime"]).copy()
     offset = pd.Timedelta(hours=utc_offset_hours)
     max_col = "txn" if "txn" in frame.columns and frame["txn"].notna().any() else "n_x"
-    frame["max_value"] = pd.to_numeric(frame.get(max_col), errors="coerce")
+    # Hourly-only guidance (LAMP) carries no daily maximum at all.
+    frame["max_value"] = pd.to_numeric(frame[max_col], errors="coerce") if max_col in frame.columns else np.nan
     frame["spread"] = pd.to_numeric(frame["xnd"], errors="coerce") if "xnd" in frame.columns else np.nan
     frame["tmp"] = pd.to_numeric(frame["tmp"], errors="coerce")
 
@@ -382,6 +384,61 @@ def fetch_observed_max_so_far(station: str, target_date, utc_offset_hours: int =
     temps = [f["properties"]["temperature"]["value"] for f in response.json().get("features", [])
              if f.get("properties", {}).get("temperature", {}).get("value") is not None]
     return max(temps) * 9 / 5 + 32 if temps else None
+
+
+# --------------------------------------------------------------------------- #
+# Hourly thermometer readings (IEM ASOS archive, near real time)
+# --------------------------------------------------------------------------- #
+HOURLY_OBS_COLUMNS = ["valid_utc", "temp_f"]
+
+
+def parse_iem_asos(text: str) -> pd.DataFrame:
+    """IEM ``asos.py`` CSV -> one row per report with a temperature."""
+    if not text.strip():
+        return pd.DataFrame(columns=HOURLY_OBS_COLUMNS)
+    frame = pd.read_csv(io.StringIO(text), na_values=["M"])
+    if frame.empty or "valid" not in frame.columns:
+        return pd.DataFrame(columns=HOURLY_OBS_COLUMNS)
+    out = pd.DataFrame({"valid_utc": pd.to_datetime(frame["valid"]), "temp_f": pd.to_numeric(frame["tmpf"], errors="coerce")})
+    return out.dropna().drop_duplicates("valid_utc").sort_values("valid_utc").reset_index(drop=True)
+
+
+def fetch_iem_asos(station: str, start, end, session=None) -> pd.DataFrame:
+    """Routine and special reports of one ASOS station in ``[start, end)`` (UTC)."""
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    params = {
+        "station": station, "data": "tmpf", "tz": "Etc/UTC", "format": "onlycomma", "latlon": "no",
+        "missing": "M", "trace": "T", "report_type": ["3", "4"],
+        "year1": start.year, "month1": start.month, "day1": start.day,
+        "year2": end.year, "month2": end.month, "day2": end.day,
+    }
+    response = get_with_retry(f"{IEM_BASE}/cgi-bin/request/asos.py", params, session, timeout=300)
+    return parse_iem_asos(response.text)
+
+
+def download_asos_history(station: str, start_year: int, cache_dir=None, session=None, pause=3.0) -> pd.DataFrame:
+    """Hourly temperatures since ``start_year``, one cached file per year.
+
+    Finished years are read from the cache; the current year is downloaded
+    again on every call so that the newest readings are always included.
+    """
+    now = datetime.now(timezone.utc)
+    cache = Path(cache_dir) if cache_dir else None
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+    frames = []
+    for year in range(start_year, now.year + 1):
+        path = cache / f"asos_{station}_{year}.csv" if cache else None
+        if path is not None and path.exists() and year < now.year:
+            frame = pd.read_csv(path, parse_dates=["valid_utc"])
+        else:
+            frame = fetch_iem_asos(station, f"{year}-01-01", f"{year + 1}-01-01", session)
+            if path is not None and len(frame):
+                frame.to_csv(path, index=False)
+            time.sleep(pause)
+        frames.append(frame)
+    out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=HOURLY_OBS_COLUMNS)
+    return out.drop_duplicates("valid_utc").sort_values("valid_utc").reset_index(drop=True)
 
 
 # --------------------------------------------------------------------------- #
