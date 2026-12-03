@@ -4,7 +4,7 @@ An applied forecasting project combining historical weather observations, operat
 
 **Initial research case:** New York City daily maximum temperature.
 
-> **Status:** Data pipeline, fitted probability model (three guidance sources plus thermometer readings), rolling-origin validation, comparison against historical Kalshi prices, betting rule with back-test, and a daily routine that drafts (never sends) the bet email are implemented. One command reproduces every number: `python -m src.reproduce`.
+> **Production** uses the NBM forecast and GFS MOS correction from PR #1, then prices the six NYC contracts with the PR #2 betting rule. The expanded LAMP and hourly-observation model from PR #3 is available with `--experimental`. The daily betting command always uses the basic model.
 
 ## Research questions
 1. How accurately can historical observations and National Weather Service (NWS) forecasts estimate NYC daily highs?
@@ -48,13 +48,14 @@ python -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 cp .env.example .env               # Windows: Copy-Item .env.example .env
-pytest                             # 86 tests, about 5 seconds, offline
+pytest                             # offline tests
 ```
 
 ### Reproduce every number and figure
 
 ```bash
-python -m src.reproduce                    # everything below, in order; writes reports/RESULTS.md
+python -m src.reproduce                    # production model and baselines, writes reports/RESULTS.md
+python -m src.reproduce --experimental --report-dir reports/expanded  # full model comparison
 python -m src.reproduce --offline          # reuse downloaded data, no network
 python -m src.reproduce --end 2026-11-30   # freeze the sample at a date
 ```
@@ -71,24 +72,39 @@ python -m src.predict           # probabilities for today's and tomorrow's Kalsh
 
 `build_dataset` caches every finished month under `data/raw/`, so re-running it only fetches what is new. Run it once a day before `predict` or `daily_bet`, because yesterday's verified high becomes training data.
 
-If your `.env` predates the LAMP addition, set `MOS_MODELS=NBS,GFS,LAV` and `ASOS_STATION=NYC` (see `.env.example`) and run `build_dataset` once; `predict` stops with a clear message if the forecast table is in the old format.
+### Daily recommendation and manual submission
 
-### Daily betting routine
+Use one shared private log for the team. From the repository root, with the virtual environment active, run the following on a machine that can reach `mesonet.agron.iastate.edu` and `api.elections.kalshi.com`.
 
 ```bash
-cp strategy.example.json strategy.local.json   # once; edit privately, never commit
-python -m src.build_dataset --skip-ghcn         # refresh data
-python -m src.daily_bet                         # best bet for tomorrow's event, or "no bet"
-#   take the screenshot, check the draft in bets/, send the email yourself
-python -m src.daily_bet --record --sent-at "2026-12-08 16:05"
-python -m src.daily_bet --settle                # later: outcomes, profit, Brier
+python -m src.build_dataset --skip-ghcn --skip-kalshi
+python -m src.daily_bet --rehearsal
+python -m src.daily_bet
 ```
 
-`daily_bet` fetches the newest model runs and the last days of hourly readings itself, then prints the six bins (model, market, blend, bid/ask), the candidate bets and one recommendation. It writes an email draft with the items the course asks for (screenshot reminder, contract link, exact resolution question, side, entry price, amount, win probability). It never sends anything. It refuses bets outside the course window, a second bet on the same event and a sixth bet, and it forces a bet when the remaining events equal the remaining bets.
+The first command downloads the climate reports and NBM/GFS archive. The daily command fetches current guidance and the book separately. Both rehearsal and official mode can return **no bet**. For an explicit event use `--date YYYY-MM-DD`. For a same-day event the command needs a Central Park observation. It can use a verified whole-degree floor supplied with `--observed-max-so-far`. A future day's distribution cannot use today's floor.
 
-Practice first: `python -m src.daily_bet --rehearsal` runs the same routine on the live market at any date and keeps its files in `bets/rehearsal/`.
+Read the six bin probabilities and the ranked YES and NO candidates. The sent probability is the blended probability **of the selected side winning**. Expected profit for a virtual stake of $s at price $p with win probability $q is `s * (q / p - 1)`. The strategy uses fractional Kelly and the course cap. Example parameters are in `strategy.example.json`. To change the market weight or thresholds, copy it to the ignored `strategy.local.json`. Set `TEAM_NAME`, `BET_EMAIL_TO` and the NWS contact in your private `.env`.
 
-Set a descriptive `NWS_USER_AGENT` in your local `.env` with a contact email before calling the NWS API. `BET_EMAIL_TO` and `TEAM_NAME` fill the draft's header.
+The official command writes a proposal and email draft under `bets/`. Check the exact ticker, contract rules and entry price against the screen. Attach the screenshot, including the quote and time. Refresh the draft if the price changed or the quote is over five minutes old. After **manually sending** it, record the actual email time, including seconds, before generating another recommendation.
+
+```bash
+python -m src.daily_bet --record --sent-at "YYYY-MM-DD HH:MM:SS"  # Eastern, or supply an ISO timestamp with offset
+python -m src.daily_bet --settle
+```
+
+The course allows submissions beginning December 2, 2026 ET. The last permitted settlement is December 21 at 11:59 PM ET. The final email cutoff is December 22 at 8:30 AM ET. Each contract must still be open when the email is sent. Eligibility uses the exchange's expected expiration (or expiration if unavailable) plus its settlement timer. Finalized results with a missing or late actual settlement timestamp are flagged in the official summary. The target is five submissions across five events. The shared log caps the count at five and enforces one entry per event, at most $200 per event and $1,000 total. A calendar estimate may prioritize a tradeable candidate near the deadline. An unusable book always produces no draft.
+
+### Rehearse without submitting
+
+A rehearsal uses `bets/rehearsal/`. It writes a draft only when a candidate qualifies. Follow the printed `--rehearsal --record --sent-at` command to simulate submission. Use `--rehearsal --settle` to score it. A historical replay uses cached forecasts and the bid/ask candle available at the configured decision time.
+
+```bash
+python -m src.kalshi_history --start 2026-11-30 --end 2026-11-30
+python -m src.daily_bet --rehearsal --replay --date 2026-11-30
+```
+
+The example date is a lookup, and a complete book or qualifying bet depends on the archive. For an offline test that exercises the HTTP parsers, recommendation, draft, recording and settlement using explicitly synthetic data, run `python -m pytest -q -s -k rehearsal_through_cli`. If HTTPS reports “Tunnel connection failed: 403 Forbidden”, the proxy did not reach the provider. Run the live commands on a network that permits both hosts. A genuine official recommendation always requires fresh market data.
 
 ## Data sources
 | What | Source | Role |
@@ -110,12 +126,15 @@ For one model run, the point forecast of the calendar-day high is the larger of 
 observed - forecast = bias + sum_k c_k * x_k + sigma(spread) * Z
 ```
 
-* The covariates `x_k` are what else was known when the forecast was issued: how far GFS MOS and LAMP sit from the NBM, how the NBM changed since its previous run, how far the previous run is from the thermometer right now, and how yesterday's forecast verified.
-* The `c_k` come from a ridge regression; `bias` and `sigma` are then fitted by maximum likelihood. Everything is fitted separately for each lead time, on past days from the same season (within 45 days of the target's day of year, last 5 years), using only days already verified when the forecast was issued.
+* Production fits the bias, the GFS-minus-NBM coefficient and spread-dependent uncertainty together by maximum likelihood.
+* The experimental covariates `x_k` are what else was known when the forecast was issued: how far GFS MOS and LAMP sit from the NBM, how the NBM changed since its previous run, how far the previous run is from the thermometer right now, and how yesterday's forecast verified.
+* In the experimental model, the `c_k` come from a ridge regression; `bias` and `sigma` are then fitted by maximum likelihood. Everything is fitted separately for each lead time, on past days from the same season (within 45 days of the target's day of year, last 5 years), using only days already verified when the forecast was issued.
 * `sigma` grows with the NBM ensemble spread, so the distribution is wider on days the models disagree.
 * `Z` is taken from the kernel-smoothed empirical distribution of past standardised errors (Normal and Student-t are available for comparison).
 * On the target day itself, temperatures below the high already measured are ruled out.
 * The result is a probability for every integer temperature, which is summed into the six contract bins. The six probabilities always sum to 1.
+
+The following tables are the original PR #3 research results. Re-run the comparison with the corrected timestamp and book filters before citing updated results.
 
 Validation on 390 cold-season days (Nov-Feb, 2023-11-01 to 2026-11-30), scored on the real Kalshi bins. Lead is measured to 7 PM EST on the target day, so 24 h is the evening before and 12 h is the morning of the day:
 
@@ -123,8 +142,8 @@ Validation on 390 cold-season days (Nov-Feb, 2023-11-01 to 2026-11-30), scored o
 | --- | --- | --- | --- | --- |
 | Climatology (no forecast) | 6.96 | 0.204 | 6.95 | 0.203 |
 | Raw NBM, Normal, sigma = 3 F (old placeholder) | 2.00 | 0.131 | 2.63 | 0.142 |
-| Fitted model, NBM and GFS only (`empirical_gfs`) | 1.68 | 0.119 | 1.71 | 0.120 |
-| Fitted model with LAMP and observations (`lamp_obs`, default) | **1.61** | **0.117** | **1.26** | **0.100** |
+| Fitted model, NBM and GFS only (`empirical_gfs`, production) | 1.68 | 0.119 | 1.71 | 0.120 |
+| Fitted model with LAMP and observations (`lamp_obs`, experimental) | **1.61** | **0.117** | **1.26** | **0.100** |
 
 Lower is better in every column.
 

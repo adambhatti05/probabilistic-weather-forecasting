@@ -1,5 +1,10 @@
 # Modeling and Validation
 
+Production uses `empirical_gfs`. It combines NBM with one second opinion from GFS MOS. PR #3's `lamp_obs` adds LAMP, forecast revisions and thermometer readings as research features. The numerical tables below are the historical results reported with PR #3. Reproduce updated comparisons with `python -m src.reproduce --experimental`.
+
+For an actionable forecast, live and historical workflows both select the newest NBM run between two and nine hours old at the decision timestamp. Archived candle closes must be at or before that instant and at most one hour old. A live snapshot must be within five minutes of the email time. Its timestamp is the HTTP response date (or request time adjusted for cache age), which describes the snapshot, not the last change in the order book.
+
+
 ## Objective
 Give a probability for each of the six temperature bins of Kalshi's daily "Highest temperature in NYC" event, so that it can be compared with the market price of each bin.
 
@@ -74,11 +79,11 @@ What the cold-season data show (Nov-Feb, 630 days, 24 h lead):
 | Observations help most close to the event | MAE 1.47 to 1.26 F at 12 h once they are added | use them, and rule out what the thermometer has already beaten |
 
 Fitting details:
-- Two stages. The `c_k` come from a weighted ridge regression of the error on the covariates (each scaled to unit variance, penalty 0.3, intercept not penalised). `bias`, `g0`, `g1` and the tail parameter are then fitted by maximum likelihood on what is left, with an interval-censored likelihood because both forecast and observation are integers: the probability of observing `y` is the mass on `[y - 0.5, y + 0.5)`.
-- Training set for a target: same lead, day of year within 45 days, last 5 years, and only days whose observed high had been published when the forecast was issued. About 450 days per fit.
+- The basic model fits bias, GFS weight and spread-dependent scale jointly. The expanded model has two stages. The `c_k` come from a weighted ridge regression of the error on the covariates (each scaled to unit variance, penalty 0.3, intercept not penalised). `bias`, `g0`, `g1` and the tail parameter are then fitted by maximum likelihood on what is left, with an interval-censored likelihood because both forecast and observation are integers: the probability of observing `y` is the mass on `[y - 0.5, y + 0.5)`.
+- Training set for a target: same lead, day of year within 45 days, last 5 years, and only days whose observed high had been published when the forecast was issued. The product ID supplies the CLI publication timestamp when available. For older caches without it, the training filter allows a full climate day for publication. About 450 days per fit in the original study.
 - `Z` families: `normal`, `student_t`, `empirical` (Gaussian-kernel smoothed residuals, rescaled so smoothing does not inflate the variance).
 - **Observed floor.** If part of the target day has already passed, outcomes below the high measured so far get probability 0 and the rest is rescaled.
-- The default specification is `lamp_obs`: empirical family, spread, all six covariates and the observed floor. `empirical_gfs` (GFS only, no observations) is kept in every table as the earlier version.
+- On same-day betting decisions, both models condition on a Central Park floor using readings at least 15 minutes old. Bins wholly below that floor are removed from the blended betting distribution as well. Historical same-day decisions require an hourly archive. Day-ahead production needs only NBM and GFS.
 
 How the specification was chosen: NAM MOS was also tried and added nothing (its archive also ends in November 2026). The covariates were selected by looking at walk-forward scores over the whole sample, hold-out included, so the improvement reported below is somewhat optimistic about the future.
 
@@ -115,7 +120,7 @@ Reading the table:
 - At day-ahead leads the error families are within noise of each other once sigma depends on spread. The choice of family matters at 12 h, where errors are skewed.
 - LAMP helps at every lead. The observations add little at 24 h and a lot at 36 h, 18 h and 12 h, where a recent reading or a verified high is fresh.
 
-**Calibration** of the default model, all leads and bins pooled:
+**Calibration** of the experimental model, all leads and bins pooled:
 
 | Forecast probability | Cases | Mean forecast | Observed frequency |
 | --- | --- | --- | --- |
@@ -171,8 +176,8 @@ So the edge hypothesis "public guidance plus a fitted error model is sharper tha
 - **Edge and expected profit.** `edge = q - p`. For a stake `s`, expected profit is `s * q / p - s` (the course formula).
 - **Stake.** Fractional Kelly: full Kelly for a binary contract is `f* = (q - p) / (1 - p)` of the bankroll; the stake is `kelly_fraction * f* * 1000`, rounded down to whole dollars and capped at 200. A fraction well below 1 is used because the back-test shows that realised profit runs far below what the stated edges promise.
 - **Selection.** Both sides of all six bins are candidates. A candidate must have a two-sided quote, a spread and price inside the configured limits, an edge of at least `min_edge` and a win probability of at least `min_win_prob`. Among those, the one with the highest expected log growth is taken. If none passes, the answer is "no bet" and the cash stays.
-- **Five bets.** A missing bet is scored as a 50% forecast with no stake. When the events left equal the bets left, a bet is forced: among tradeable candidates within `forced_edge_tolerance` of the best edge, the side most likely to win, at the minimum stake.
-- **Timing.** Bets are placed the day before the target day. Same-day bets are flagged and discouraged.
+- **Five bets.** The historical game simulator assumes a missing bet is scored as a 50% forecast with no stake. When the events left equal the bets left, a bet is forced: among tradeable candidates within `forced_edge_tolerance` of the best edge, the side most likely to win, at the minimum stake.
+- **Timing.** Bets are placed the day before the target day. Same-day bets require an observed floor. The confirmed course dates and submission workflow are in the README.
 
 All parameters live in `Strategy`. The repository ships neutral example values (`strategy.example.json`); the values the team trades with are in a git-ignored `strategy.local.json`, and the back-test results for them are written to the git-ignored `reports/` folder.
 
@@ -184,7 +189,7 @@ All parameters live in `Strategy`. The repository ships neutral example values (
 - **Hourly readings, not the official running maximum.** The observed floor is built from hourly reports. The official high comes from continuous data and can be a degree or two higher, and special reports are in whole degrees Celsius. On the event day the market sees the same sensor at higher frequency. Probabilities are most trustworthy the day before.
 - **Guidance not used.** The model reads the NBM bulletin, GFS MOS and LAMP. It does not use ECMWF or HRRR guidance or the NWS forecaster's own forecast, all of which the market can price in. NAM MOS was tested and dropped.
 - **Covariates chosen on the full sample.** Each coefficient is fitted on earlier days only, but which covariates to include was decided after looking at scores for the whole period.
-- **LAMP archive.** Before recent months the archive holds four LAMP runs a day, so in the back-test LAMP is sometimes several hours older than what was really available; live, the newest run is used. A local `.env` written before LAMP was added must list `LAV` in `MOS_MODELS`.
+- **LAMP archive.** Before recent months the archive holds four LAMP runs a day, so in the back-test LAMP is sometimes several hours older than what was really available; live, the newest run is used. Use `src.build_dataset --expanded` to build the research features.
 - **Quotes, not fills.** Back-test prices are the best bid/ask at the end of an hour. Size at that price is not checked; the course game has no size limit, a real account does.
 - **Sample size.** About 450 training days per fit, 390 validation days and 225 tightly quoted market days. Differences in the third decimal are not meaningful.
 - **Model upgrades.** The NBM and LAMP change over time; the 5-year window mixes versions.

@@ -46,11 +46,10 @@ from src.climatology import climatology_distribution
 from src.config import BASELINE_FORECAST_STD_F, PROCESSED_DATA_DIR
 from src.error_model import ForecastErrorModel, select_training
 from src.kalshi_history import DECISION_TIMES, load_quotes
-from src.predict import DEFAULT_SPEC, MIN_TRAIN
+from src.predict import DEFAULT_SPEC, MIN_TRAIN, RUN_DELAY_HOURS, newest_public_run
 from src.probability_model import HighDistribution, bin_probabilities, bins_partition_integers
 from src.validate_model import FITTED_SPECS, issue_date
 
-RUN_DELAY_HOURS = 2.0      # an NBM text bulletin is public well within 2 h of its nominal run time
 OBS_DELAY_MINUTES = 15  # an hourly report is public within minutes of its time stamp
 HOLDOUT_START = "2025-11-01"  # rule parameters may be tuned before this date, never after
 BLEND_GRID = np.round(np.linspace(0, 1, 21), 2)
@@ -69,19 +68,22 @@ LABELS = {"model": "model", "market": "market", "blend": "blend", "model_basic":
 # --------------------------------------------------------------------------- #
 # 1. Model probabilities at the decision times
 # --------------------------------------------------------------------------- #
-def newest_public_run(runs: pd.DataFrame, decision_utc: pd.Timestamp, delay_hours: float = RUN_DELAY_HOURS):
-    """Newest forecast run for one target day that was public at ``decision_utc``."""
-    public = runs[runs["runtime_utc"] <= decision_utc - pd.Timedelta(hours=delay_hours)]
-    return None if public.empty else public.sort_values("runtime_utc").iloc[-1]
-
-
 def complete_quote_groups(quotes: pd.DataFrame):
     """Yield (event, decision, bins) where every bin has a two-sided number."""
     for (event, decision), group in quotes.groupby(["event_ticker", "decision"], sort=False):
         group = group.sort_values("low_f")
-        if not bins_partition_integers(group):
+        if (len(group) != 6 or group["ticker"].nunique() != 6 or not bins_partition_integers(group)
+                or group["decision_utc"].nunique() != 1 or group["target_date"].nunique() != 1
+                or not group["result"].isin(["yes", "no"]).all() or group["result"].eq("yes").sum() != 1):
             continue
         if group[["yes_bid", "yes_ask"]].isna().any().any() or (group["yes_bid"] + group["yes_ask"]).sum() <= 0:
+            continue
+        try:
+            betting.market_implied_probabilities(group["yes_bid"], group["yes_ask"])
+        except ValueError:
+            continue
+        age = group["decision_utc"] - group["quote_utc"]
+        if not age.between(pd.Timedelta(0), pd.Timedelta(hours=1)).all():
             continue
         yield event, decision, group
 
@@ -112,7 +114,8 @@ def build_comparison(pairs: pd.DataFrame, observed: pd.DataFrame, quotes: pd.Dat
         key = (run["runtime_utc"], target)
         if key not in fits:
             as_of = issue_date(run["runtime_utc"])
-            train = select_training(verified, as_of, target, int(run["lead_hours"]), season_window_days, lookback_years)
+            train = select_training(verified, as_of, target, int(run["lead_hours"]), season_window_days, lookback_years,
+                                    known_at_utc=run["runtime_utc"])
             if len(train) < min_train:
                 fits[key] = None
             else:
@@ -127,9 +130,16 @@ def build_comparison(pairs: pd.DataFrame, observed: pd.DataFrame, quotes: pd.Dat
             continue
         dist, basic, naive, climatology, n_train = fits[key]
         seen = np.nan
-        if hourly is not None and spec.get("use_observed_floor"):
+        if (decision_utc - pd.Timedelta(hours=5)).normalize() == target:
+            if hourly is None:
+                continue
             seen = float(hourly.max_so_far([target], [decision_utc - pd.Timedelta(minutes=OBS_DELAY_MINUTES)])[0])
-            dist = dist.floored_at(seen)
+            if not np.isfinite(seen):
+                continue
+            try:
+                dist, basic = dist.floored_at(seen), basic.floored_at(seen)
+            except ValueError:
+                continue  # the live command would refuse this inconsistent forecast
         table = bin_probabilities(dist, bins).rename(columns={"model_prob": "model"})
         table["model_basic"] = bin_probabilities(basic, bins)["model_prob"].to_numpy()
         table["naive_sd3"] = bin_probabilities(naive, bins)["model_prob"].to_numpy()
@@ -205,6 +215,9 @@ def add_walk_forward_blend(comparison: pd.DataFrame, min_history: int = MIN_BLEN
             weights[day] = best_blend_weight(model_p[:n_known], market_p[:n_known]) if n_known >= min_history else default_weight
         out.loc[group.index, "blend_market_weight"] = group["target_date"].map(weights).fillna(default_weight).to_numpy()
     out["blend"] = (1 - out["blend_market_weight"]) * out["model"] + out["blend_market_weight"] * out["market"]
+    if "observed_so_far_f" in out:
+        out.loc[out["high_f"] < out["observed_so_far_f"], "blend"] = 0
+        out["blend"] /= out.groupby(["decision", "target_date"])["blend"].transform("sum")
     return out
 
 
@@ -235,7 +248,7 @@ def score_table(scores: pd.DataFrame, sources=SOURCES) -> pd.DataFrame:
                 rows.append({"decision": decision, "source": source, "events": len(group),
                              "median_lead_h": float(group["lead_hours"].median()),
                              "brier": group[f"brier_{source}"].mean(), "log_score": group[f"log_{source}"].mean()})
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["decision", "source", "events", "median_lead_h", "brier", "log_score"])
 
 
 def bootstrap_mean_ci(values, n_boot: int = 4000, level: float = 0.95, seed: int = 0) -> tuple[float, float, float]:
@@ -272,6 +285,8 @@ def score_differences(scores: pd.DataFrame,
 
 def calibration_tables(comparison: pd.DataFrame, decision: str, sources=("model", "market", "blend"), bins: int = 10) -> pd.DataFrame:
     subset = comparison[comparison["decision"] == decision]
+    if subset.empty:
+        return pd.DataFrame(columns=["source", "bin", "forecast_count", "mean_probability", "observed_frequency"])
     frames = []
     for source in sources:
         table = ev.calibration_table(np.clip(subset[source].to_numpy(), 0, 1), subset["outcome"].to_numpy(), bins=bins)
@@ -315,7 +330,8 @@ def simulate_daily_bets(comparison: pd.DataFrame, strategy: betting.Strategy) ->
 
 def summarise_bets(bets: pd.DataFrame, n_events: int) -> dict:
     if bets.empty:
-        return {"events": n_events, "bets": 0}
+        return {"events": n_events, "bets": 0, "hit_rate": np.nan, "mean_win_prob": np.nan,
+                "roi": np.nan, "bet_brier": np.nan, "staked": 0.0, "profit": 0.0}
     roi, low, high = bootstrap_mean_ci(bets["profit"] / bets["stake"])
     return {
         "events": n_events, "bets": len(bets), "bet_share": len(bets) / max(n_events, 1),
@@ -411,9 +427,7 @@ def simulate_games(comparison: pd.DataFrame, strategy: betting.Strategy, window_
             bet = betting.choose_bet(choices[i], strategy, must_bet=forced)
             if bet is not None:
                 placed.append(settle(bet, tables[i], forced=forced and not bool(bet["passes"])))
-        if not placed:
-            continue
-        bets = pd.DataFrame(placed)
+        bets = pd.DataFrame(placed, columns=BET_COLUMNS)
         missing = strategy.total_bets - len(bets)
         brier = (np.sum((bets["win_prob"] - bets["won"]) ** 2) + 0.25 * missing) / strategy.total_bets
         rows.append({"window_start": dates[start], "window_end": dates[start + window_days - 1], "bets": len(bets),
@@ -524,6 +538,7 @@ def plot_games(games: pd.DataFrame, path, bankroll: float) -> None:
 # --------------------------------------------------------------------------- #
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--experimental", action="store_true", help="compare lamp_obs against the production model")
     parser.add_argument("--strategy", default=None, help="strategy JSON (default: strategy.local.json if present)")
     parser.add_argument("--delay-hours", type=float, default=RUN_DELAY_HOURS)
     parser.add_argument("--skip-sensitivity", action="store_true")
@@ -539,7 +554,7 @@ def main(argv=None):
     pd.set_option("display.max_columns", 30)
 
     print("[1/4] Model probabilities at each decision time ...")
-    comparison = build_comparison(pairs, observed, quotes, delay_hours=args.delay_hours, hourly_obs=load_hourly_obs())
+    comparison = build_comparison(pairs, observed, quotes, spec=FITTED_SPECS["lamp_obs"] if args.experimental else DEFAULT_SPEC, delay_hours=args.delay_hours, hourly_obs=load_hourly_obs())
     comparison.to_csv(processed / "market_comparison.csv", index=False)
     agreement = settlement_agreement(comparison)
     agreement.to_csv(processed / "settlement_agreement.csv", index=False)
@@ -571,7 +586,7 @@ def main(argv=None):
     print("\nMarket weight in the blend, as fitted on all earlier events (latest value):")
     print(weights.round(2).to_string())
     tight_rows = comparison[comparison["event_max_spread"] <= TIGHT_SPREAD + 1e-9]
-    calibration = pd.concat([calibration_tables(tight_rows, d).assign(decision=d) for d in DECISION_TIMES if (tight_rows["decision"] == d).any()])
+    calibration = pd.concat([calibration_tables(tight_rows, d).assign(decision=d) for d in DECISION_TIMES])
     calibration.to_csv(processed / "market_calibration.csv", index=False)
     plot_calibration(calibration[calibration["decision"] == strategy.decision], strategy.decision, processed / "market_calibration.png")
     plot_scores(tight_table, processed / "market_brier_by_time.png")

@@ -9,8 +9,7 @@ Run with::
 
 What it does
 ------------
-1. pulls the newest guidance runs (NBM, GFS MOS, NAM MOS, LAMP) and the
-   latest hourly thermometer readings,
+1. pulls NBM and GFS MOS guidance (the experimental option adds LAMP and hourly observations),
 2. fits the forecast-error model on past days at the same lead time and
    season (verified days only, so nothing here can peek at the answer),
 3. converts the forecast into a probability for each contract bin,
@@ -31,7 +30,7 @@ import numpy as np
 import pandas as pd
 
 from src import data_sources as ds
-from src.build_dataset import (COVARIATE_COLUMNS, OPINION_LABELS, PRIMARY_MODEL, attach_covariates, build_forecast_pairs,
+from src.build_dataset import (COVARIATE_COLUMNS, OPINION_LABELS, PRIMARY_MODEL, SECONDARY_MODEL, attach_second_opinion, attach_covariates, build_forecast_pairs,
                                load_forecast_temps, load_hourly_obs, load_observed, load_pairs, primary_temps)
 from src.climatology import climatology_distribution
 from src.config import (ASOS_STATION, KALSHI_SERIES_TICKER, MOS_MODELS, MOS_STATION, NYC_LATITUDE, NYC_LONGITUDE,
@@ -40,7 +39,20 @@ from src.error_model import ForecastErrorModel, select_training
 from src.probability_model import HighDistribution, bin_probabilities, default_bins
 from src.validate_model import BEST_MODEL, FITTED_SPECS, issue_date
 
-DEFAULT_SPEC = FITTED_SPECS[BEST_MODEL]
+DEFAULT_SPEC = FITTED_SPECS["empirical_gfs"]
+RUN_DELAY_HOURS = 2.0
+MAX_RUN_AGE_HOURS = 9.0
+
+
+def newest_public_run(runs, decision_utc, delay_hours=RUN_DELAY_HOURS):
+    """Select the same usable guidance vintage in a replay and a live decision."""
+    when = pd.Timestamp(decision_utc)
+    if when.tzinfo is not None:
+        when = when.tz_convert("UTC").tz_localize(None)
+    age = when - runs["runtime_utc"]
+    usable = runs[age.between(pd.Timedelta(hours=delay_hours), pd.Timedelta(hours=MAX_RUN_AGE_HOURS))]
+    return None if usable.empty else usable.sort_values("runtime_utc").iloc[-1]
+
 MIN_TRAIN = 60
 
 
@@ -49,7 +61,7 @@ def kalshi_event_ticker(series_ticker: str, target_date) -> str:
     return f"{series_ticker}-{pd.Timestamp(target_date):%y%b%d}".upper()
 
 
-def fetch_live_runs(models=MOS_MODELS, station: str = MOS_STATION) -> list[pd.DataFrame]:
+def fetch_live_runs(models=tuple(dict.fromkeys((*MOS_MODELS, "LAV"))), station: str = MOS_STATION) -> list[pd.DataFrame]:
     """Newest run of each guidance model. Only the primary one is required."""
     runs = []
     for model in models:
@@ -77,6 +89,17 @@ def refresh_hourly_obs(stored: pd.DataFrame | None = None, days: int = 3, statio
     return pd.concat(frames, ignore_index=True).drop_duplicates("valid_utc", keep="last").sort_values("valid_utc").reset_index(drop=True)
 
 
+def basic_forecast_rows(history, observed):
+    runs = fetch_live_runs((PRIMARY_MODEL, SECONDARY_MODEL))
+    daily = [ds.mos_daily_high_forecasts(raw) for raw in runs if len(raw)]
+    if not daily:
+        raise ValueError("No live guidance returned")
+    live = build_forecast_pairs(pd.concat(daily, ignore_index=True), observed)
+    merged = pd.concat([history, live], ignore_index=True).drop_duplicates(
+        ["model", "runtime_utc", "target_date"], keep="last")
+    return attach_second_opinion(merged)
+
+
 def latest_forecast_rows(history: pd.DataFrame, live_raw: list[pd.DataFrame], observed: pd.DataFrame,
                          hourly_obs: pd.DataFrame | None = None, temps: pd.DataFrame | None = None) -> pd.DataFrame:
     """Merge freshly fetched runs into the archived pairs table (live rows win)
@@ -97,7 +120,7 @@ def latest_forecast_rows(history: pd.DataFrame, live_raw: list[pd.DataFrame], ob
 
 
 def predict_target(pairs: pd.DataFrame, target_date, spec: dict | None = None, season_window_days: int = 45,
-                   lookback_years: float = 5.0, observed_max_so_far: float | None = None) -> dict:
+                   lookback_years: float = 5.0, observed_max_so_far: float | None = None, *, decision_utc) -> dict:
     """Fit on legal history and predict one target day from the newest run.
 
     Returns the distribution plus everything needed to explain it.
@@ -107,10 +130,13 @@ def predict_target(pairs: pd.DataFrame, target_date, spec: dict | None = None, s
     runs = pairs[(pairs["model"] == PRIMARY_MODEL) & (pairs["target_date"] == target) & pairs["forecast_f"].notna()]
     if runs.empty:
         raise ValueError(f"No {PRIMARY_MODEL} forecast covers {target:%Y-%m-%d} yet")
-    run = runs.sort_values("runtime_utc").iloc[-1]
+    run = newest_public_run(runs, decision_utc)
+    if run is None:
+        raise ValueError("No public NBM run between 2 and 9 hours old at the decision time")
     as_of = issue_date(run["runtime_utc"])
     verified = pairs[(pairs["model"] == PRIMARY_MODEL) & pairs["observed_f"].notna()]
-    train = select_training(verified, as_of, target, int(run["lead_hours"]), season_window_days, lookback_years)
+    train = select_training(verified, as_of, target, int(run["lead_hours"]), season_window_days, lookback_years,
+                            known_at_utc=run["runtime_utc"])
     if len(train) < MIN_TRAIN:
         raise ValueError(f"Only {len(train)} training days at lead {run['lead_hours']}h; run src.build_dataset first")
     model = ForecastErrorModel(**spec)
@@ -137,6 +163,8 @@ def main(argv=None):
     parser.add_argument("--date", action="append", help="target day YYYY-MM-DD (repeatable); default: today and tomorrow")
     parser.add_argument("--observed-max-so-far", type=float, default=None,
                         help="highest temperature already recorded today (only with a single --date equal to today)")
+    parser.add_argument("--experimental", action="store_true", help="use the lamp_obs research model")
+    parser.add_argument("--as-of", help="offline replay decision timestamp in UTC")
     parser.add_argument("--offline", action="store_true", help="use only data/processed files; no network calls")
     args = parser.parse_args(argv)
 
@@ -145,11 +173,15 @@ def main(argv=None):
     now_local = pd.Timestamp.now(tz=NYC_TIMEZONE)
     today = now_local.tz_localize(None).normalize()
     targets = [pd.Timestamp(d) for d in args.date] if args.date else [today, today + pd.Timedelta(days=1)]
-    if args.observed_max_so_far is not None and len(targets) != 1:
+    if args.as_of and not args.offline:
+        parser.error("--as-of requires --offline")
+    decision = pd.to_datetime(args.as_of, utc=True) if args.as_of else pd.Timestamp.now("UTC")
+    if args.observed_max_so_far is not None and (len(targets) != 1 or targets[0].date() != decision.tz_convert(NYC_TIMEZONE).date()):
         parser.error("--observed-max-so-far needs exactly one --date")
 
     if not args.offline:
-        pairs = latest_forecast_rows(pairs, fetch_live_runs(), observed, refresh_hourly_obs())
+        pairs = (latest_forecast_rows(pairs, fetch_live_runs(), observed, refresh_hourly_obs())
+                 if args.experimental else basic_forecast_rows(pairs, observed))
         try:  # keep an honest archive of the official NWS forecast as a by-product
             nws = ds.fetch_nws_daily_high_forecast(NYC_LATITUDE, NYC_LONGITUDE, NYC_TIMEZONE)
             ds.append_forecast_snapshot(nws, processed / "nws_forecast_log.csv", source="nws_hourly_point_forecast")
@@ -164,7 +196,8 @@ def main(argv=None):
     log_rows = []
     for target in targets:
         try:
-            result = predict_target(pairs, target, observed_max_so_far=args.observed_max_so_far)
+            result = predict_target(pairs, target, FITTED_SPECS[BEST_MODEL] if args.experimental else DEFAULT_SPEC,
+                                    observed_max_so_far=args.observed_max_so_far, decision_utc=decision)
         except ValueError as exc:
             print(f"\n{target:%Y-%m-%d}: {exc}")
             continue
@@ -174,13 +207,13 @@ def main(argv=None):
         if not args.offline:
             try:
                 markets = ds.fetch_kalshi_markets(KALSHI_SERIES_TICKER, event_ticker=kalshi_event_ticker(KALSHI_SERIES_TICKER, target))
-                if len(markets) >= 2:
+                if len(markets) == 6 and markets["ticker"].nunique() == 6:
                     bins, bin_source = markets, "kalshi"
             except Exception as exc:
                 print(f"(Kalshi lookup failed: {exc})")
         if bins is None:
             bins = default_bins(run["forecast_f"])
-        table = probability_table(dist, bins, climatology_distribution(observed, today))
+        table = probability_table(dist, bins, climatology_distribution(observed, issue_date(result["run"]["runtime_utc"])))
 
         print(f"\n=== {target:%a %Y-%m-%d} | NBM run {run['runtime_utc']:%Y-%m-%d %H}Z, lead {int(run['lead_hours'])}h ===")
         second = run.get("second_opinion_f")
@@ -199,7 +232,8 @@ def main(argv=None):
 
         for row in table.itertuples(index=False):
             log_rows.append({
-                "retrieved_at_utc": retrieved, "target_date": target.date(), "run_utc": run["runtime_utc"],
+                "retrieved_at_utc": retrieved, "decision_utc": decision.isoformat(),
+                "model_name": BEST_MODEL if args.experimental else "empirical_gfs", "target_date": target.date(), "run_utc": run["runtime_utc"],
                 "lead_hours": int(run["lead_hours"]), "forecast_f": run["forecast_f"], "spread_f": run["spread_f"],
                 "second_opinion_f": second, "observed_max_so_far": args.observed_max_so_far,
                 "bin_source": bin_source, "ticker": getattr(row, "ticker", None), "label": row.label,

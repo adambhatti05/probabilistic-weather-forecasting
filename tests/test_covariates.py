@@ -179,7 +179,8 @@ def test_observed_floor_removes_outcomes_below_the_high_so_far():
     floored = model.predict_row({"forecast_f": 45.0, "obs_max_so_far_f": 47.0})
     assert free.temps.min() < 40 and floored.temps.min() == 47
     assert floored.probs.sum() == pytest.approx(1.0) and floored.mean > free.mean
-    assert model.predict_row({"forecast_f": 45.0, "obs_max_so_far_f": 200.0}).mean == pytest.approx(free.mean)  # impossible floor
+    with pytest.raises(ValueError, match="No probability mass"):
+        model.predict_row({"forecast_f": 45.0, "obs_max_so_far_f": 200.0})
     plain = ForecastErrorModel("normal", use_spread=False).fit(forecast, observed)
     assert plain.predict_row({"forecast_f": 45.0, "obs_max_so_far_f": 47.0}).temps.min() < 40
 

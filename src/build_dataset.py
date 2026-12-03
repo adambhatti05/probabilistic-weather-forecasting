@@ -32,7 +32,7 @@ from src.config import (ASOS_STATION, CLI_STATION, GHCN_STATION_ID, KALSHI_SERIE
 
 PAIR_COLUMNS = [
     "model", "runtime_utc", "target_date", "lead_hours", "forecast_f",
-    "fcst_max_f", "fcst_hourly_max_f", "spread_f", "n_hours", "observed_f",
+    "fcst_max_f", "fcst_hourly_max_f", "spread_f", "n_hours", "observed_f", "verification_utc",
 ]
 PRIMARY_MODEL = "NBS"
 SECONDARY_MODEL = "GFS"
@@ -78,6 +78,11 @@ def build_forecast_pairs(mos_daily: pd.DataFrame, observed: pd.DataFrame, max_le
     daily["forecast_f"] = combined_forecast(daily)
     daily = daily.rename(columns={"fcst_spread_f": "spread_f"})
     truth = observed[["date", "high_f"]].rename(columns={"date": "target_date", "high_f": "observed_f"})
+    if "product_id" in observed:
+        issue = observed["product_id"].astype("string").str.extract(r"^(\d{12})", expand=False)
+        truth["verification_utc"] = pd.to_datetime(issue, format="%Y%m%d%H%M", errors="coerce")
+    else:
+        truth["verification_utc"] = pd.NaT
     pairs = daily.merge(truth, on="target_date", how="left")
     return pairs[PAIR_COLUMNS].sort_values(["model", "runtime_utc", "target_date"]).reset_index(drop=True)
 
@@ -262,7 +267,10 @@ def attach_covariates(pairs: pd.DataFrame, hourly_obs: pd.DataFrame | None = Non
 
 def load_pairs(path=None) -> pd.DataFrame:
     path = Path(path or Path(PROCESSED_DATA_DIR) / "forecast_pairs.csv")
-    return pd.read_csv(path, parse_dates=["runtime_utc", "target_date"])
+    pairs = pd.read_csv(path, parse_dates=["runtime_utc", "target_date"])
+    if "verification_utc" in pairs:
+        pairs["verification_utc"] = pd.to_datetime(pairs["verification_utc"])
+    return pairs
 
 
 def load_hourly_obs(path=None) -> pd.DataFrame:
@@ -292,6 +300,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--start", default="2021-10-01", help="first forecast run date to download (UTC)")
     parser.add_argument("--obs-start-year", type=int, default=2002, help="first year of CLI observations")
+    parser.add_argument("--expanded", action="store_true", help="also build LAMP and ASOS research features")
     parser.add_argument("--skip-ghcn", action="store_true")
     parser.add_argument("--skip-kalshi", action="store_true")
     args = parser.parse_args(argv)
@@ -305,25 +314,24 @@ def main(argv=None):
     observed.to_csv(processed / "observed_highs.csv", index=False)
     print(f"      {len(observed):,} days, {observed['date'].min():%Y-%m-%d} to {observed['date'].max():%Y-%m-%d}")
 
-    print(f"[2/4] Forecast archive ({', '.join(MOS_MODELS)}) for {MOS_STATION} from {args.start} ...")
+    models = tuple(dict.fromkeys((*MOS_MODELS, "LAV"))) if args.expanded else (PRIMARY_MODEL, SECONDARY_MODEL)
+    print(f"[2/4] Forecast archive ({', '.join(models)}) for {MOS_STATION} from {args.start} ...")
     daily, temps = [], pd.DataFrame(columns=TEMP_COLUMNS)
-    for model in MOS_MODELS:
+    for model in models:
         archive = ds.download_mos_archive(MOS_STATION, model, args.start, cache_dir=raw / "mos")
         daily.append(ds.mos_daily_high_forecasts(archive))
-        if model == PRIMARY_MODEL:
+        if args.expanded and model == PRIMARY_MODEL:
             temps = primary_temps(archive)
-    temps.to_csv(processed / "forecast_temps.csv", index=False)
-    print(f"      hourly readings for {ASOS_STATION} ...")
-    try:
+    pairs = build_forecast_pairs(pd.concat(daily, ignore_index=True), observed)
+    if args.expanded:
+        temps.to_csv(processed / "forecast_temps.csv", index=False)
         hourly_obs = ds.download_asos_history(ASOS_STATION, pd.Timestamp(args.start).year, cache_dir=raw / "asos")
         hourly_obs.to_csv(processed / "hourly_obs.csv", index=False)
-    except Exception as exc:  # the model still runs without them, with those covariates at 0
-        print(f"      hourly readings unavailable ({exc}); observation covariates left empty")
-        hourly_obs = load_hourly_obs(processed / "hourly_obs.csv")
-    pairs = attach_covariates(build_forecast_pairs(pd.concat(daily, ignore_index=True), observed), hourly_obs, temps)
+        pairs = attach_covariates(pairs, hourly_obs, temps)
+    else:
+        pairs = attach_second_opinion(pairs)
     pairs.to_csv(processed / "forecast_pairs.csv", index=False)
-    print(f"      {len(pairs):,} forecast rows, {pairs['observed_f'].notna().sum():,} verified, "
-          f"{len(hourly_obs):,} hourly readings to {hourly_obs['valid_utc'].max() if len(hourly_obs) else 'n/a'}")
+    print(f"      {len(pairs):,} forecast rows")
 
     if not args.skip_kalshi:
         print(f"[3/4] Kalshi markets for {KALSHI_SERIES_TICKER} ...")

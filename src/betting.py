@@ -153,7 +153,11 @@ def expected_log_growth(stake, win_prob, price, bankroll: float):
 # --------------------------------------------------------------------------- #
 def market_implied_probabilities(yes_bid, yes_ask) -> np.ndarray:
     """Bid/ask midpoints of one event's bins, rescaled to sum to 1."""
-    mid = (np.asarray(yes_bid, dtype=float) + np.asarray(yes_ask, dtype=float)) / 2
+    bid, ask = np.asarray(yes_bid, dtype=float), np.asarray(yes_ask, dtype=float)
+    if (bid.shape != ask.shape or bid.ndim != 1 or not np.isfinite(bid).all()
+            or not np.isfinite(ask).all() or ((bid < 0) | (ask > 1) | (bid > ask) | (ask == 0) | (bid == 1) | ((bid == 0) & (ask == 1))).any()):
+        raise ValueError("Invalid book: require finite 0 <= YES bid <= YES ask <= 1")
+    mid = (bid + ask) / 2
     total = mid.sum()
     if not np.isfinite(total) or total <= 0:
         raise ValueError("Need finite, positive quotes for every bin")
@@ -194,7 +198,14 @@ def candidate_bets(table: pd.DataFrame, strategy: Strategy) -> pd.DataFrame:
     bins = table.reset_index(drop=True)
     market = market_implied_probabilities(bins["yes_bid"], bins["yes_ask"])
     model = bins["model_prob"].to_numpy(float)
+    if not np.isfinite(model).all() or (model < 0).any() or not np.isclose(model.sum(), 1):
+        raise ValueError("Invalid model probabilities")
     blended = blend_probabilities(model, market, strategy.market_weight)
+    if "observed_so_far_f" in bins and bins["observed_so_far_f"].notna().any():
+        blended = np.where(bins["high_f"] < bins["observed_so_far_f"], 0, blended)
+        if blended.sum() <= 0:
+            raise ValueError("Market blend conflicts with the observed floor")
+        blended /= blended.sum()
     bid, ask = bins["yes_bid"].to_numpy(float), bins["yes_ask"].to_numpy(float)
     spread = ask - bid
     rows = []
@@ -203,6 +214,10 @@ def candidate_bets(table: pd.DataFrame, strategy: Strategy) -> pd.DataFrame:
         stake = stake_size(win_prob, cost, strategy)
         tradeable = ((bid > 0) & (ask < 1) & (spread <= strategy.max_spread + 1e-9)
                      & (price >= strategy.min_price - 1e-9) & (price <= strategy.max_price + 1e-9))
+        size_col = "yes_ask_size" if side == "YES" else "yes_bid_size"
+        if size_col in bins:
+            size = bins[size_col].to_numpy(float)
+            tradeable &= np.isnan(size) | (size > 0)
         edge = win_prob - cost
         rows.append(pd.DataFrame({
             "ticker": bins["ticker"] if "ticker" in bins else None, "label": bins["label"], "side": side,
@@ -230,7 +245,7 @@ def choose_bet(candidates: pd.DataFrame, strategy: Strategy, must_bet: bool = Fa
     candidates whose edge is within ``forced_edge_tolerance`` of the best
     one, take the side most likely to win (good for the Brier score), staking
     its Kelly amount but at least ``min_stake``. If the book is so thin that
-    nothing is tradeable, fall back to the best edge among all quotes.
+    nothing is tradeable, return no bet.
     """
     passing = candidates[candidates["passes"]]
     if len(passing):
@@ -238,8 +253,6 @@ def choose_bet(candidates: pd.DataFrame, strategy: Strategy, must_bet: bool = Fa
     if not must_bet:
         return None
     pool = candidates[candidates["tradeable"]]
-    if pool.empty:
-        pool = candidates[(candidates["price"] > 0) & (candidates["price"] < 1)]
     if pool.empty:
         return None
     near_best = pool[pool["edge"] >= pool["edge"].max() - strategy.forced_edge_tolerance]

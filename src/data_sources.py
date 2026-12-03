@@ -51,6 +51,10 @@ def get_with_retry(url, params=None, session=None, timeout=90, max_tries=7, base
     for attempt in range(max_tries):
         try:
             response = client.get(url, params=params, timeout=timeout)
+        except requests.exceptions.ProxyError as exc:
+            if "403" in str(exc):
+                raise  # proxy policy denial will not improve on retry
+            last_error = exc
         except requests.RequestException as exc:  # network hiccup: retry
             last_error = exc
         else:
@@ -276,6 +280,8 @@ def mos_daily_high_forecasts(raw: pd.DataFrame, utc_offset_hours: int = STANDARD
     if raw.empty:
         return pd.DataFrame(columns=MOS_DAILY_COLUMNS)
     frame = raw.drop_duplicates(["model", "runtime", "ftime"]).copy()
+    for col in ("runtime", "ftime"):
+        frame[col] = pd.to_datetime(frame[col], utc=True).dt.tz_localize(None)
     offset = pd.Timedelta(hours=utc_offset_hours)
     max_col = "txn" if "txn" in frame.columns and frame["txn"].notna().any() else "n_x"
     # Hourly-only guidance (LAMP) carries no daily maximum at all.
@@ -315,8 +321,8 @@ def fetch_latest_mos(station: str, model: str, session=None) -> pd.DataFrame:
     frame = pd.DataFrame(response.json().get("data", []))
     if frame.empty:
         return frame
-    frame["runtime"] = pd.to_datetime(frame["runtime"])
-    frame["ftime"] = pd.to_datetime(frame["ftime"])
+    frame["runtime"] = pd.to_datetime(frame["runtime"], utc=True).dt.tz_localize(None)
+    frame["ftime"] = pd.to_datetime(frame["ftime"], utc=True).dt.tz_localize(None)
     return frame
 
 
@@ -448,7 +454,8 @@ KALSHI_MARKET_COLUMNS = [
     "event_ticker", "target_date", "ticker", "strike_type", "floor_strike", "cap_strike",
     "low_f", "high_f", "label", "status", "result", "expiration_value",
     "yes_bid", "yes_ask", "last_price", "volume", "open_time", "close_time",
-    "yes_bid_size", "yes_ask_size", "title", "rules_primary",
+    "yes_bid_size", "yes_ask_size", "title", "rules_primary", "quote_at_utc", "expected_expiration_time",
+    "expiration_time", "settlement_timer_seconds", "settlement_ts", "no_bid", "no_ask",
 ]
 
 
@@ -503,6 +510,13 @@ def parse_kalshi_markets(markets: list[dict]) -> pd.DataFrame:
                 "yes_ask_size": _number(m.get("yes_ask_size_fp")),
                 "title": m.get("title"),
                 "rules_primary": m.get("rules_primary"),
+                "quote_at_utc": m.get("quote_at_utc"),
+                "expected_expiration_time": m.get("expected_expiration_time"),
+                "expiration_time": m.get("expiration_time"),
+                "settlement_ts": m.get("settlement_ts"),
+                "settlement_timer_seconds": m.get("settlement_timer_seconds", 0),
+                "no_bid": _number(m.get("no_bid_dollars")),
+                "no_ask": _number(m.get("no_ask_dollars")),
             }
         )
     frame = pd.DataFrame(rows, columns=KALSHI_MARKET_COLUMNS)
@@ -521,8 +535,15 @@ def fetch_kalshi_markets(series_ticker: str, status: str | None = None, event_ti
     for _ in range(max_pages):
         if cursor:
             params["cursor"] = cursor
-        payload = get_with_retry(f"{KALSHI_BASE}/markets", params, session).json()
-        markets.extend(payload.get("markets", []))
+        requested = pd.Timestamp.now("UTC")
+        response = get_with_retry(f"{KALSHI_BASE}/markets", params, session)
+        payload = response.json()
+        # HTTP Date identifies the snapshot, including a response served from cache.
+        headers = getattr(response, "headers", {})
+        stamp = pd.to_datetime(headers.get("Date"), utc=True, errors="coerce")
+        if pd.isna(stamp):
+            stamp = requested - pd.Timedelta(seconds=float(headers.get("Age", 0)))
+        markets.extend(dict(m, quote_at_utc=stamp.isoformat()) for m in payload.get("markets", []))
         cursor = payload.get("cursor")
         if not cursor or not payload.get("markets"):
             break

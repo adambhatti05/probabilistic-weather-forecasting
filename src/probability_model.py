@@ -135,10 +135,11 @@ class HighDistribution:
         return HighDistribution(self.temps[mask], self.probs[mask])
 
     def floored_at(self, floor_f) -> "HighDistribution":
-        """``truncated_below`` that tolerates a missing floor (None or NaN) and
-        a floor above everything the distribution allows (returns ``self``)."""
-        if floor_f is None or not np.isfinite(float(floor_f)) or self.probs[self.temps >= floor_f].sum() <= 0:
+        """Condition on a measured floor. Missing observations add no constraint."""
+        if floor_f is None or pd.isna(floor_f):
             return self
+        if not np.isfinite(float(floor_f)):
+            raise ValueError("Observed floor must be finite")
         return self.truncated_below(float(floor_f))
 
     def to_frame(self, min_prob: float = 0.0) -> pd.DataFrame:
@@ -182,8 +183,10 @@ def bins_partition_integers(bins: pd.DataFrame) -> bool:
     ordered = bins.sort_values("low_f")
     lows = ordered["low_f"].to_numpy(dtype=float)
     highs = ordered["high_f"].to_numpy(dtype=float)
-    return bool(len(ordered) >= 2 and not (highs < lows).any() and np.isneginf(lows[0]) and np.isposinf(highs[-1])
-                and np.allclose(lows[1:], highs[:-1] + 1))
+    return bool(np.isfinite(lows[1:]).all() and np.isfinite(highs[:-1]).all()
+                and np.all(lows[1:] == np.floor(lows[1:])) and np.all(highs[:-1] == np.floor(highs[:-1]))
+                and len(ordered) >= 2 and not (highs < lows).any() and np.isneginf(lows[0]) and np.isposinf(highs[-1])
+                and np.array_equal(lows[1:], highs[:-1] + 1))
 
 
 def bin_probabilities(distribution: HighDistribution, bins: pd.DataFrame) -> pd.DataFrame:

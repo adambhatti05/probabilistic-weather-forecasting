@@ -24,7 +24,7 @@ lamp_obs      lamp + what the thermometer has said so far: how the forecast
               moved since the previous run, how warm or cold the air is
               running against the forecast, the error on the latest known
               daily high, and (on the target day) the high measured so far.
-              This is the model the live tools use.
+              Enable this comparison with --experimental.
 
 Scores (all "lower is better" except coverage and hit rate)
 -----------------------------------------------------------
@@ -65,7 +65,7 @@ FITTED_SPECS = {
     "lamp_obs": {"family": "empirical", "use_spread": True, "use_second_opinion": True,
                  "covariates": GUIDANCE_COVARIATES + OBSERVED_COVARIATES, "ridge": 0.3, "use_observed_floor": True},
 }
-BEST_MODEL = "lamp_obs"  # the specification the live tools and the market back-test use
+BEST_MODEL = "lamp_obs"  # expanded research specification
 DEFAULT_LEADS = (36, 30, 24, 18, 12)
 COLD_SEASON = (11, 12, 1, 2)
 
@@ -123,7 +123,8 @@ def rolling_validation(pairs: pd.DataFrame, observed: pd.DataFrame, start, end=N
         for record in cases.to_dict("records"):
             case = SimpleNamespace(**record)
             as_of = issue_date(case.runtime_utc)
-            train = select_training(verified, as_of, case.target_date, lead, season_window_days, lookback_years)
+            train = select_training(verified, as_of, case.target_date, lead, season_window_days, lookback_years,
+                                    known_at_utc=case.runtime_utc)
             if len(train) < min_train:
                 continue
             raw_forecast = case.fcst_max_f if np.isfinite(case.fcst_max_f) else case.forecast_f
@@ -185,6 +186,7 @@ def plot_calibration(scores: pd.DataFrame, model_names, path, bins: int = 10) ->
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--experimental", action="store_true", help="include expanded guidance models")
     parser.add_argument("--start", default="2023-11-01", help="first target day to score")
     parser.add_argument("--end", default=None)
     parser.add_argument("--months", default="cold", help="'cold' (Nov-Feb), 'all', or e.g. '12,1'")
@@ -201,8 +203,10 @@ def main(argv=None):
     markets_path = history_path if history_path.exists() else live_path
     markets = pd.read_csv(markets_path, parse_dates=["target_date"]) if markets_path.exists() else None
 
+    model_name = BEST_MODEL if args.experimental else "empirical_gfs"
+    specs = FITTED_SPECS if args.experimental else {model_name: FITTED_SPECS[model_name]}
     scores = rolling_validation(pairs, observed, args.start, args.end, tuple(int(x) for x in args.leads.split(",")),
-                                months, markets=markets, season_window_days=args.season_window_days,
+                                months, specs=specs, markets=markets, season_window_days=args.season_window_days,
                                 lookback_years=args.lookback_years, verbose=True)
     if scores.empty:
         raise SystemExit("No days could be scored; run `python -m src.build_dataset` first.")
@@ -211,12 +215,12 @@ def main(argv=None):
     print(f"\nScored {scores['target_date'].nunique()} days from {scores['target_date'].min():%Y-%m-%d} "
           f"to {scores['target_date'].max():%Y-%m-%d}\n")
     print(summary.round(3).to_string())
-    print(f"\nReliability of the default model, {BEST_MODEL} (all leads and contract bins pooled):")
-    print(pooled_calibration(scores, BEST_MODEL).round(3).to_string(index=False))
+    print(f"\nReliability of the selected model, {model_name} (all leads and contract bins pooled):")
+    print(pooled_calibration(scores, model_name).round(3).to_string(index=False))
 
     scores.drop(columns=["bin_probs", "bin_outcomes"]).to_csv(processed / "validation_scores.csv", index=False)
     summary.to_csv(processed / "validation_summary.csv")
-    plot_calibration(scores, ["naive_sd3", "empirical_gfs", BEST_MODEL], processed / "validation_calibration.png")
+    plot_calibration(scores, list(dict.fromkeys(["naive_sd3", "empirical_gfs", model_name])), processed / "validation_calibration.png")
     print(f"\nSaved validation_scores.csv, validation_summary.csv and validation_calibration.png in {processed}/")
 
 

@@ -7,7 +7,7 @@ from src.build_dataset import attach_covariates, attach_second_opinion, build_fo
 from src.climatology import climatology_distribution, climatology_sample
 from src.predict import kalshi_event_ticker, predict_target
 from src.probability_model import HighDistribution, default_bins
-from src.validate_model import rolling_validation, summarise
+from src.validate_model import FITTED_SPECS, rolling_validation, summarise
 
 
 def test_scores_reward_sharp_correct_forecasts():
@@ -86,16 +86,17 @@ def test_predict_target_uses_latest_run_and_removes_bias(pairs_and_observed):
     pairs, _ = pairs_and_observed
     live = pairs[pairs["target_date"] <= "2025-12-20"].copy()
     live.loc[live["target_date"] >= "2025-12-18", "observed_f"] = np.nan  # not verified yet
-    result = predict_target(live, "2025-12-20")
+    when = pd.Timestamp("2025-12-20 02:00Z")
+    result = predict_target(live.drop(columns="opinion_lav_f"), "2025-12-20", decision_utc=when)
     run = result["run"]
     assert result["train_last_day"] < pd.Timestamp("2025-12-19")
     assert result["distribution"].mean > run["forecast_f"]           # the 1 F cold bias is corrected
-    conditioned = predict_target(live, "2025-12-20", observed_max_so_far=run["forecast_f"] + 3)
+    conditioned = predict_target(live, "2025-12-20", observed_max_so_far=run["forecast_f"] + 3, decision_utc=when)
     assert conditioned["distribution"].temps.min() == run["forecast_f"] + 3
     with pytest.raises(ValueError):
-        predict_target(live, "2026-06-01")
+        predict_target(live, "2026-06-01", decision_utc=when)
     with pytest.raises(ValueError, match="src.build_dataset"):     # a pairs table from before the covariates existed
-        predict_target(live.drop(columns="opinion_lav_f"), "2025-12-20")
+        predict_target(live.drop(columns="opinion_lav_f"), "2025-12-20", FITTED_SPECS["lamp_obs"], decision_utc=when)
 
 
 def test_settlement_check_and_event_ticker():

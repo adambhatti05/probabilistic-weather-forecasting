@@ -40,13 +40,14 @@ KALSHI_SERIES_TICKER = os.getenv("KALSHI_SERIES_TICKER", "KXHIGHNY")
 # Part of the event page address: kalshi.com/markets/<series>/<slug>/<event>
 KALSHI_EVENT_SLUG = os.getenv("KALSHI_EVENT_SLUG", "highest-temperature-in-nyc")
 
-# --- Course betting window -----------------------------------------------------
-# Bets are emailed between BET_WINDOW_START and BET_WINDOW_END (Eastern time),
-# and the event must be settled before the window ends. A day's high settles
-# the next morning, so the last target day is the day before the window ends.
-BET_WINDOW_START = os.getenv("BET_WINDOW_START", "2026-12-07")
-BET_WINDOW_END = os.getenv("BET_WINDOW_END", "2026-12-21")
-LAST_TARGET_DATE = os.getenv("LAST_TARGET_DATE", "2026-12-20")
+# Confirmed course rules. Private strategy or legacy .env values cannot relax these.
+COURSE_TIMEZONE = "America/New_York"
+FIRST_SUBMISSION = "2026-12-02 00:00"
+FINAL_SUBMISSION = "2026-12-22 08:30"
+FINAL_SETTLEMENT = "2026-12-21 23:59"
+COURSE_BANKROLL = 1000
+COURSE_MAX_STAKE = 200
+COURSE_BETS = 5
 # Bet log, email drafts and rehearsal files. Git-ignored: never public.
 BETS_DIR = os.getenv("BETS_DIR", "bets")
 BET_EMAIL_TO = os.getenv("BET_EMAIL_TO", "")

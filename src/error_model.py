@@ -18,7 +18,8 @@ issued, each scaled so that 0 means "no extra information":
 On the target day itself the high can no longer end below what has already
 been measured; ``use_observed_floor`` cuts the distribution off there.
 
-The ``c`` are estimated by ridge regression (weighted least squares with a
+The basic GFS coefficient is estimated jointly with bias and spread.
+In the expanded model the ``c`` are estimated by ridge regression (weighted least squares with a
 small penalty, so that correlated covariates share the weight instead of
 fighting over it); bias, scale and tail shape then come from maximum
 likelihood on what is left.
@@ -47,6 +48,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 from scipy import optimize, stats
+
+from src.config import STANDARD_UTC_OFFSET_HOURS
 
 from src.probability_model import HighDistribution
 
@@ -123,13 +126,16 @@ class ForecastErrorModel:
         fit_spread = self.use_spread and np.ptp(x) > 0
         fit_df = self.family == "student_t"
 
-        coefs = self._ridge(design, error, w)
+        # Preserve the original empirical_gfs fit: estimate the GFS weight
+        # jointly with bias and spread. Ridge is for the expanded feature set.
+        joint_gfs = self.use_second_opinion and not self.covariates and np.ptp(design[:, 0]) > 0
+        coefs = np.zeros(1) if joint_gfs else self._ridge(design, error, w)
         self.coefs = dict(zip(self.covariate_names, coefs))
         shift = design @ coefs
         remaining = error - shift
         mean0 = float(np.dot(w, remaining))
         sd0 = float(np.sqrt(np.dot(w, (remaining - mean0) ** 2)))
-        start = [mean0, np.log(max(sd0, 0.5))] + ([0.0] if fit_spread else []) + ([np.log(8.0)] if fit_df else [])
+        start = [mean0, np.log(max(sd0, 0.5))] + ([0.0] if fit_spread else []) + ([0.0] if joint_gfs else []) + ([np.log(8.0)] if fit_df else [])
 
         def unpack(theta):
             bias, g0 = theta[0], theta[1]
@@ -141,10 +147,16 @@ class ForecastErrorModel:
             bias, g0, g1, df = unpack(theta)
             sigma = np.exp(np.clip(g0 + g1 * x, -3, 4))
             cdf = stats.norm.cdf if not np.isfinite(df) else (lambda z: stats.t.cdf(z, df))
-            return -float(np.dot(w, np.log(_interval_prob(cdf, remaining, bias, sigma))))
+            location = bias + theta[2 + int(fit_spread)] * design[:, 0] if joint_gfs else bias
+            return -float(np.dot(w, np.log(_interval_prob(cdf, remaining, location, sigma))))
 
         result = optimize.minimize(negative_log_likelihood, start, method="Nelder-Mead",
                                    options={"xatol": 1e-4, "fatol": 1e-7, "maxiter": 4000})
+        if not result.success or not np.isfinite(result.fun):
+            raise ValueError(f"Forecast fit failed: {result.message}")
+        if joint_gfs:
+            self.coefs[SECOND_OPINION] = float(result.x[2 + int(fit_spread)])
+            remaining = error - self.coefs[SECOND_OPINION] * design[:, 0]
         self.bias, self.log_sigma0, self.spread_coef, self.df = unpack(result.x)
         self.n_train = int(forecast.size)
 
@@ -296,7 +308,7 @@ def day_of_year_distance(dates: pd.Series, target: pd.Timestamp) -> np.ndarray:
 
 def select_training(pairs: pd.DataFrame, as_of, target_date=None, lead_hours: int | None = None,
                     season_window_days: int = 45, lookback_years: float = 5.0,
-                    lead_tolerance_hours: int = 1) -> pd.DataFrame:
+                    lead_tolerance_hours: int = 1, *, known_at_utc=None) -> pd.DataFrame:
     """Rows of ``pairs`` that were knowable at ``as_of`` and resemble the target.
 
     * no look-ahead: only target dates strictly before the ``as_of`` date,
@@ -310,6 +322,11 @@ def select_training(pairs: pd.DataFrame, as_of, target_date=None, lead_hours: in
     as_of = pd.Timestamp(as_of).normalize()
     target = pd.Timestamp(target_date).normalize() if target_date is not None else as_of
     mask = (pairs["target_date"] < as_of) & (pairs["target_date"] >= as_of - pd.Timedelta(days=round(365.25 * lookback_years)))
+    if known_at_utc is not None:
+        # Older caches lack product issue times. Allow a full climate day for publication.
+        fallback = pairs["target_date"] + pd.Timedelta(days=2, hours=-STANDARD_UTC_OFFSET_HOURS)
+        issued = pairs.get("verification_utc", fallback).fillna(fallback)
+        mask &= issued <= pd.Timestamp(known_at_utc)
     if lead_hours is not None:
         mask &= (pairs["lead_hours"] - lead_hours).abs() <= lead_tolerance_hours
     mask &= day_of_year_distance(pairs["target_date"], target) <= season_window_days

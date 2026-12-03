@@ -95,3 +95,11 @@ def test_select_training_wraps_around_new_year():
 def test_fit_for_target_runs_on_selected_history():
     model = fit_for_target(_pairs(), "2025-12-10", "2025-12-11", 24, family="normal", recency_half_life_days=365)
     assert model.n_train > 200 and abs(model.bias) < 0.5
+
+
+def test_training_excludes_unpublished_reports_and_delayed_corrections():
+    pairs = pd.DataFrame({"target_date": pd.to_datetime(["2026-12-02", "2026-12-01", "2026-11-30", "2026-11-29"]),
+                          "forecast_f": 42., "observed_f": 43., "lead_hours": 30,
+                          "verification_utc": pd.to_datetime(["2026-12-03 07:15", None, "2026-12-04 12:00", None])})
+    train = select_training(pairs, "2026-12-03", known_at_utc=pd.Timestamp("2026-12-03 07:00"))
+    assert set(train.target_date.dt.day) == {1, 29}
