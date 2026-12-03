@@ -24,6 +24,7 @@ PROPOSAL = {
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     monkeypatch.setattr(db, "utc_now", lambda: pd.Timestamp("2026-12-09 01:00Z"))
+    monkeypatch.setattr(db, "BET_MODEL", "empirical_gfs")  # a private .env must not change the tests
 
 
 def test_contract_url_is_the_canonical_event_page():
@@ -254,6 +255,43 @@ def test_archived_replay_draft_and_manual_log(weather_and_markets, monkeypatch, 
     row = db.load_bet_log(folder / "bet_log.csv").iloc[0]
     assert bool(row["won"]) and row["result"] == "yes"
     assert not (tmp_path / "bets/bet_log.csv").exists()
+
+
+def test_bet_model_setting_selects_the_expanded_model(weather_and_markets, monkeypatch, tmp_path):
+    pairs, markets, target = weather_and_markets
+    when = pd.Timestamp(PROPOSAL["decision_utc"])
+    strategy = Strategy(market_weight=0.0, min_edge=0.05)
+    with pytest.raises(ValueError, match="BET_MODEL must be one of"):
+        db.analyse_event(pairs, markets, target, strategy, decision_utc=when, model_name="student_t")
+    # Synthetic covariates: LAMP agrees with NBM, the other signals are noise around zero.
+    rng = np.random.default_rng(7)
+    expanded = pairs.assign(**{column: rng.normal(0, 1, len(pairs)).round(1) for column in COVARIATE_COLUMNS})
+    basic = db.analyse_event(expanded, markets, target, strategy, decision_utc=when)
+    analysis = db.analyse_event(expanded, markets, target, strategy, decision_utc=when, model_name="lamp_obs")
+    assert analysis["table"]["model_prob"].sum() == pytest.approx(1)
+    assert basic["model_name"] == "empirical_gfs" and "LAMP" not in db.rationale(basic, strategy)
+    record = db.proposal_record(analysis, strategy, "test", markets, "rehearsal")
+    assert record["model"] == "lamp_obs" and "LAMP" in record["rationale"]
+    # The setting reaches the command line routine and the bet log.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(db, "BETS_DIR", str(tmp_path / "bets"))
+    monkeypatch.setattr(db, "BET_MODEL", "lamp_obs")
+    processed = tmp_path / "data/processed"
+    processed.mkdir(parents=True)
+    expanded.to_csv(processed / "forecast_pairs.csv", index=False)
+    markets.to_csv(processed / "kalshi_markets_history.csv", index=False)
+    markets[["event_ticker", "ticker", "label", "low_f", "high_f", "yes_bid", "yes_ask"]].assign(
+        decision="D-1 16:00", target_date=target, decision_utc="2026-12-08 21:00:00",
+        quote_utc="2026-12-08 20:00:00").to_csv(processed / "kalshi_quotes.csv", index=False)
+    (tmp_path / "strategy.local.json").write_text(json.dumps({"market_weight": .25}))
+    db.main(["--rehearsal", "--replay", "--date", str(target.date())])
+    proposal = json.loads((tmp_path / "bets/rehearsal/last_proposal.json").read_text())
+    assert proposal["model"] == "lamp_obs"
+    db.main(["--rehearsal", "--record", "--sent-at", proposal["decision_utc"]])
+    assert db.load_bet_log(tmp_path / "bets/rehearsal/bet_log.csv").iloc[0]["model"] == "lamp_obs"
+    monkeypatch.setattr(db, "BET_MODEL", "typo")
+    with pytest.raises(ValueError, match="BET_MODEL must be one of"):
+        db.main(["--rehearsal", "--replay", "--date", str(target.date())])
 
 
 def test_observed_floor_survives_market_blend(weather_and_markets):

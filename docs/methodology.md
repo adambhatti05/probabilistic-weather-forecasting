@@ -1,6 +1,6 @@
 # Modeling and Validation
 
-Production uses `empirical_gfs`. It combines NBM with one second opinion from GFS MOS. PR #3's `lamp_obs` adds LAMP, forecast revisions and thermometer readings as research features. The numerical tables below are the historical results reported with PR #3. Reproduce updated comparisons with `python -m src.reproduce --experimental`.
+The default model is `empirical_gfs`. It combines NBM with one second opinion from GFS MOS. PR #3's `lamp_obs` adds LAMP, forecast revisions and thermometer readings; the daily bet routine uses it when `BET_MODEL=lamp_obs` is set. The numerical tables below were re-run on 2026-12-03 with the corrected timestamp and book filters, on the sample frozen at 2026-11-30. Reproduce them with `python -m src.reproduce --experimental --end 2026-11-30`.
 
 For an actionable forecast, live and historical workflows both select the newest NBM run between two and nine hours old at the decision timestamp. Archived candle closes must be at or before that instant and at most one hour old. A live snapshot must be within five minutes of the email time. Its timestamp is the HTTP response date (or request time adjusted for cache age), which describes the snapshot, not the last change in the order book.
 
@@ -97,7 +97,7 @@ Rolling origin: for each target day the model is re-fitted on earlier days only,
 | 36 h | climatology | 6.95 | 4.87 | 3.57 | 0.204 | 6% |
 | 36 h | naive sigma = 3 | 2.20 | 1.57 | 2.47 | 0.133 | 28% |
 | 36 h | normal + spread | 1.89 | 1.33 | 2.26 | 0.124 | 34% |
-| 36 h | empirical_gfs | 1.83 | 1.29 | 2.24 | 0.123 | 35% |
+| 36 h | empirical_gfs | 1.84 | 1.30 | 2.24 | 0.123 | 35% |
 | 36 h | lamp | 1.79 | 1.26 | 2.22 | 0.122 | 35% |
 | 36 h | **lamp_obs** | **1.68** | **1.18** | **2.16** | **0.118** | **36%** |
 | 24 h | climatology | 6.96 | 4.88 | 3.57 | 0.204 | 7% |
@@ -138,7 +138,7 @@ Below 0.5, where 97% of the cases are, forecasts and frequencies agree within ab
 ## 5. Validation against the market
 The model being skilful against outcomes says nothing about whether it beats Kalshi. `src.kalshi_history` and `src.market_backtest` test that directly.
 
-**Prices.** Kalshi publishes hourly candlesticks with the closing bid and ask of every market, back to 2021. For each of the 365 cold-season events from 2023-11-01 to 2026-11-30 we take the bid/ask standing at five decision times: 11:00, 16:00 and 22:00 EST on the day before the target day (D-1), and 04:00 and 10:00 EST on the target day (D). Markets open at 10:00 EST on D-1. A quote is the close of the last candle that ended at or before the decision time, never a later one.
+**Prices.** Kalshi publishes hourly candlesticks with the closing bid and ask of every market, back to 2021. For each of the 360 cold-season events from 2023-11-01 to 2026-11-30 we take the bid/ask standing at five decision times: 11:00, 16:00 and 22:00 EST on the day before the target day (D-1), and 04:00 and 10:00 EST on the target day (D). Markets open at 10:00 EST on D-1. A quote is the close of the last candle that ended at or before the decision time, never a later one.
 
 **Model at the same moment.** At each decision time the model uses the newest NBM run whose nominal time is at least 2 hours earlier (bulletins are public well within that), re-fitted on days verified before that run. The observed floor uses the thermometer readings up to 15 minutes before the decision time.
 
@@ -150,21 +150,21 @@ Brier score per contract bin, tightly quoted events (lower is better):
 
 | Decision time (EST) | Events | Climatology | Raw NBM, sigma = 3 | Earlier model | Model | Market | Blend |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| D-1 11:00 | 194 | 0.208 | 0.135 | 0.123 | 0.118 | **0.112** | 0.113 |
-| D-1 16:00 | 225 | 0.209 | 0.135 | 0.123 | 0.121 | **0.115** | 0.115 |
-| D-1 22:00 | 223 | 0.211 | 0.134 | 0.119 | 0.115 | **0.108** | 0.108 |
-| D 04:00 | 168 | 0.209 | 0.134 | 0.117 | 0.101 | **0.090** | 0.090 |
-| D 10:00 | 233 | 0.206 | 0.144 | 0.121 | 0.096 | 0.087 | **0.086** |
+| D-1 11:00 | 192 | 0.208 | 0.135 | 0.124 | 0.118 | **0.112** | **0.112** |
+| D-1 16:00 | 186 | 0.207 | 0.136 | 0.124 | 0.120 | **0.113** | **0.113** |
+| D-1 22:00 | 181 | 0.207 | 0.135 | 0.121 | 0.116 | **0.110** | **0.110** |
+| D 04:00 | 147 | 0.210 | 0.135 | 0.109 | 0.104 | **0.093** | 0.094 |
+| D 10:00 | 199 | 0.205 | 0.145 | 0.107 | 0.094 | **0.085** | **0.085** |
 
-"Earlier model" is `empirical_gfs` (NBM and GFS only, no observations); "Model" is `lamp_obs`. All events, including the thin early ones: model 0.119, market 0.119, blend 0.116 at D-1 16:00.
+"Earlier model" is `empirical_gfs` (NBM and GFS); "Model" is `lamp_obs`. On the event day both are floored at the high already observed. A book counts only when all six bins have a quote at most one hour old, which is why there are fewer events than days. All events, including the thin early ones: model 0.120, market 0.116, blend 0.115 at D-1 16:00.
 
 What this says, plainly:
-- **The market is still better than the model at every decision time.** At D-1 16:00 the paired difference in Brier (model minus market) is +0.0067, 95% bootstrap interval +0.0017 to +0.0117 over 225 events; the market has the lower Brier on 60% of days. In the most liquid full season, 2025-26, the gap is +0.0078 (+0.0024 to +0.0134).
-- **The new covariates close part of the gap**: 46% of it at D-1 11:00, 22% at D-1 16:00, 40% at D-1 22:00, 60% at D 04:00 and 74% at D 10:00. At D-1 16:00 the improvement over the earlier model is -0.0019 (-0.0042 to +0.0003) over all events and -0.0033 (-0.0062 to -0.0005) in the hold-out period; almost all of it comes from LAMP. On the event day it comes mainly from the observed floor and the nowcast error.
-- **Blending is within noise of the market.** The blend is a linear pool whose market weight is re-estimated for every day from earlier tightly quoted events only. That weight now ends at 0.70 to 0.85 (it was 0.85 to 1.0 with the earlier model), so the model carries some information the price does not, but the blend's score is not distinguishable from the market's (D-1 16:00: +0.0006, interval -0.0013 to +0.0024; D 10:00: -0.0006, interval -0.0024 to +0.0012).
+- **The market is still better than the model at every decision time.** At D-1 16:00 the paired difference in Brier (model minus market) is +0.0077, 95% bootstrap interval +0.0023 to +0.0130 over 186 events; the market has the lower Brier on 60% of days. In the most liquid full season, 2025-26, the gap is +0.0078 (+0.0024 to +0.0134).
+- **The new covariates close part of the gap**: 46% of it at D-1 11:00, 29% at D-1 16:00, 46% at D-1 22:00, 31% at D 04:00 and 59% at D 10:00. `lamp_obs` has the lower Brier at every decision time, and the interval excludes zero at each: at D-1 16:00 the improvement over `empirical_gfs` is -0.0031 (-0.0057 to -0.0005) on tightly quoted events and -0.0038 (-0.0069 to -0.0009) in the hold-out period; almost all of it comes from LAMP. On the event day the earlier model now has the observed floor too, so what remains (-0.0127 at D 10:00) comes from LAMP and the nowcast error.
+- **Blending is within noise of the market.** The blend is a linear pool whose market weight is re-estimated for every day from earlier tightly quoted events only. That weight now ends at 0.70 to 0.85 (it was 0.85 to 1.0 with the earlier model), so the model carries some information the price does not, but the blend's score is not distinguishable from the market's (D-1 16:00: +0.0007, interval -0.0010 to +0.0023; D 10:00: -0.0002, interval -0.0021 to +0.0015).
 - The model only looks competitive in the first season, when quotes were wide and few people traded.
 
-**Where the gap is.** Before the covariates were added, the earlier model was taken apart at D-1 16:00. The market-implied mean was closer to the outcome than the model's (mean absolute error 1.47 F against 1.73 F). Giving the model the market's centre while keeping its own width reproduced the market's Brier score; changing the width did nothing. The 27 days (12%) on which the two centres differed by more than 1.5 F carried 42% of the gap, and on 23 of them the model was too warm, mostly ahead of a front. So the difference is information about the centre on a minority of days, not the shape of the distribution, which is why the new covariates all act on the centre.
+**Where the gap is.** Before the covariates were added, the earlier model was taken apart at D-1 16:00 (this diagnosis used the original PR #2 sample of 225 events and was not re-run). The market-implied mean was closer to the outcome than the model's (mean absolute error 1.47 F against 1.73 F). Giving the model the market's centre while keeping its own width reproduced the market's Brier score; changing the width did nothing. The 27 days (12%) on which the two centres differed by more than 1.5 F carried 42% of the gap, and on 23 of them the model was too warm, mostly ahead of a front. So the difference is information about the centre on a minority of days, not the shape of the distribution, which is why the new covariates all act on the centre.
 
 So the edge hypothesis "public guidance plus a fitted error model is sharper than Kalshi's price" is not supported by the data. The market also prices in higher-resolution guidance (HRRR, ECMWF) and forecaster judgement that this model does not read.
 
@@ -191,7 +191,7 @@ All parameters live in `Strategy`. The repository ships neutral example values (
 - **Covariates chosen on the full sample.** Each coefficient is fitted on earlier days only, but which covariates to include was decided after looking at scores for the whole period.
 - **LAMP archive.** Before recent months the archive holds four LAMP runs a day, so in the back-test LAMP is sometimes several hours older than what was really available; live, the newest run is used. Use `src.build_dataset --expanded` to build the research features.
 - **Quotes, not fills.** Back-test prices are the best bid/ask at the end of an hour. Size at that price is not checked; the course game has no size limit, a real account does.
-- **Sample size.** About 450 training days per fit, 390 validation days and 225 tightly quoted market days. Differences in the third decimal are not meaningful.
+- **Sample size.** About 450 training days per fit, 390 validation days and 186 tightly quoted market days. Differences in the third decimal are not meaningful.
 - **Model upgrades.** The NBM and LAMP change over time; the 5-year window mixes versions.
 - **One season validated.** The headline numbers are for Nov-Feb, the season of the betting window. Other months can be scored with `--months all`.
 - **Tails.** Bust days (errors of 6 F or more, about 3% of days) drive most of the log-score loss. The empirical family widens the tails but cannot anticipate a specific bust.
