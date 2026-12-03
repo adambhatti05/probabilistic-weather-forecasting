@@ -38,6 +38,7 @@ top_bin_hit    how often the most likely bin is the one that happened
 from __future__ import annotations
 
 import argparse
+import json
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -218,7 +219,12 @@ def main(argv=None):
     print(f"\nReliability of the selected model, {model_name} (all leads and contract bins pooled):")
     print(pooled_calibration(scores, model_name).round(3).to_string(index=False))
 
-    scores.drop(columns=["bin_probs", "bin_outcomes"]).to_csv(processed / "validation_scores.csv", index=False)
+    # Retain the six forecast/outcome pairs so the dashboard can plot calibration
+    # on exactly the same verified cases as its selected score table.
+    export = scores.copy()
+    for column in ("bin_probs", "bin_outcomes"):
+        export[column] = export[column].map(lambda values: json.dumps(values.tolist()))
+    export.to_csv(processed / "validation_scores.csv", index=False)
     summary.to_csv(processed / "validation_summary.csv")
     plot_calibration(scores, list(dict.fromkeys(["naive_sd3", "empirical_gfs", model_name])), processed / "validation_calibration.png")
     print(f"\nSaved validation_scores.csv, validation_summary.csv and validation_calibration.png in {processed}/")

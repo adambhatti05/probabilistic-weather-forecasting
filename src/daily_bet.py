@@ -57,7 +57,7 @@ BET_LOG_COLUMNS = [
     "decision_utc", "quote_at_utc", "close_time", "settlement_utc", "quote_source", "observed_floor_f",
     "contract_url", "question", "side", "entry_price", "stake", "win_prob", "model_prob_yes", "market_prob_yes",
     "edge", "expected_profit", "payout_if_win", "forced", "nbm_run_utc", "lead_hours", "nbm_forecast_f",
-    "model_mean_f", "model_sd_f", "rationale", "strategy", "result", "settled_high_f", "won", "payout", "profit", "brier_term", "actual_settlement_utc", "settlement_eligibility",
+    "model_mean_f", "model_sd_f", "rationale", "strategy", "result", "settled_high_f", "won", "payout", "profit", "brier_term", "actual_settlement_utc", "settlement_eligibility", "screenshot_ref",
 ]
 QUOTE_LIFETIME = pd.Timedelta(minutes=5)
 

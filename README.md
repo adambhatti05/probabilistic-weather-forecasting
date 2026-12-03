@@ -51,6 +51,16 @@ cp .env.example .env               # Windows: Copy-Item .env.example .env
 pytest                             # offline tests
 ```
 
+### Local Streamlit dashboard
+
+With the virtual environment active and requirements installed, launch from the repository root:
+
+```bash
+streamlit run dashboard.py
+```
+
+Open `http://127.0.0.1:8501`. The six sections cover the daily forecast, bin probabilities, market quotes, recommendations, the private official log and historical model performance. Select a target date and click **Load forecast**. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
+
 ### Reproduce every number and figure
 
 ```bash

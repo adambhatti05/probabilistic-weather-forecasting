@@ -1,0 +1,84 @@
+# Understanding Forecasting the Future
+
+Adam Bhatti and Eric Wei forecast the integer daily high at New York City's Central Park climate station for the Columbia ORCA E2500 prediction-market challenge. The output is a probability for each of six temperature ranges. A separate rule decides whether any contract is worth its quoted price.
+
+## The parts of the project
+
+| Component | What it does |
+| --- | --- |
+| `src/config.py` and `src/data_sources.py` | Identify the settlement station and climate day. Fetch public observations, weather bulletins, contract questions, strikes and bid/ask prices. |
+| `src/build_dataset.py` | Join past forecasts to the observed high on the day they predicted. Save the training table in `data/processed/forecast_pairs.csv`. |
+| `src/error_model.py` and `src/predict.py` | Learn from past forecast errors and apply that correction to an eligible NBM run. |
+| `src/probability_model.py` | Represent possible integer highs and add up the probability inside each contract's exact boundaries. |
+| `src/betting.py` and `src/daily_bet.py` | Price YES and NO, rank candidates, enforce the course rules, generate a draft and score a manually submitted bet. |
+| `src/kalshi_history.py`, `src/validate_model.py` and `src/market_backtest.py` | Reconstruct historical quotes, score forecasts on later observations and test the betting rule on past events. |
+| `dashboard.py` and `src/dashboard_data.py` | Present those calculations in Streamlit and connect the explicit draft and record actions to the existing private log. |
+
+## Weather and market data
+
+Central Park's KNYC daily climate report is the training outcome. The climate day runs from midnight to midnight on Eastern **standard** time, including in summer. NOAA GHCN-Daily is a longer independent cross-check. Kalshi's wording and final determination govern each contract. The tracker reads the public finalization result to settle it.
+
+The Iowa Environmental Mesonet archives issued weather guidance. NBM blends several weather models. Its NBS bulletin gives a forecast high and an ensemble spread, a measure of disagreement. GFS MOS is a statistical forecast based on the Global Forecast System and past station behavior. LAMP is shorter-range guidance that updates more frequently. NYC ASOS reports are individual Central Park thermometer readings. A reading of 43°F says the day's high has reached at least that temperature. It does not establish the final high.
+
+Kalshi's public market API supplies the six contracts for one event. Each has its own ticker, question, resolution terms and prices. The dashboard links to the event and the individual market's public data. Historical replays use hourly candles that ended at or before the chosen decision time. Historical prices describe an opportunity at that time, with no guarantee of an actual fill.
+
+## From one forecast to six probabilities
+
+1. The production model, `empirical_gfs`, selects the latest eligible NBM run known at the decision. A run must be between two and nine hours old.
+2. It finds comparable past forecasts with similar lead times and seasons. It fits bias, the weight on the GFS disagreement and how uncertainty changes with NBM spread. For example, a forecast that historically runs a degree cold may warrant a higher predicted high.
+3. The distribution of past corrected errors gives the model a range of possible highs, with a probability for each integer. On the target day a published observation floor rules out impossible lower temperatures. For the floor, observations must be at least 15 minutes old.
+4. The model sums those integer probabilities into the actual Kalshi ranges. A 44–45°F contract includes both 44 and 45. The six non-overlapping ranges cover every temperature, so the unrounded probabilities must sum to 100%.
+5. The experimental `lamp_obs` adds LAMP, thermometer readings and forecast revisions. It can be compared in historical validation. All dashboard recommendations use `empirical_gfs`.
+
+## Price, expected value and stake
+
+The YES ask is what buying YES costs. Buying NO costs one dollar minus the YES bid. Averaging each bin's bid and ask gives its midpoint. Dividing the six midpoints by their sum gives the market-implied probability distribution. The private strategy sets how much weight to give that distribution when blending it with the model.
+
+For an **illustrative calculation**, suppose a side costs $0.40 and our blended chance of winning is 50%. Its edge is 10 percentage points. A $20 virtual stake buys $50 of payout if it wins. Expected profit is `0.50 × $50 − $20 = $5`. The team logs the probability that the chosen side wins, including for NO. Fees, if enabled in the strategy, increase the entry cost used to screen opportunities. The course payout uses the submitted entry price.
+
+Fractional Kelly sizes a position by its probability advantage and downside. With probability `q` and effective price `p`, full Kelly is `(q − p) / (1 − p)` of the bankroll. The strategy takes a fraction of that, rounds down and applies its cap. The dashboard ranks sides that clear the spread, price, probability, edge and stake rules by expected log growth at that stake. **NO BET** means there is no eligible official recommendation. The dashboard always disables the CLI's calendar-driven forced choice.
+
+## Run the dashboard
+
+From the repository root, with Python 3.11 or later:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+streamlit run dashboard.py
+```
+
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. Open `http://127.0.0.1:8501`. The project configuration binds the server to the local computer. For live data, the machine needs HTTPS access to `mesonet.agron.iastate.edu` and `api.elections.kalshi.com`. The dashboard uses public market data. Configure the optional draft recipient, team name and strategy locally as described in the README.
+
+**Daily Overview.** Build or refresh the training archive with the following command. Select **Live market**, choose the New York target date and click **Load forecast**. The page shows the mean high, central 80% interval, latest available reading and source timestamps. A market outage can leave a usable weather forecast. A same-day forecast needs a valid observation floor.
+
+```bash
+python -m src.build_dataset --skip-ghcn --skip-kalshi
+```
+
+**Temperature Probabilities.** View the six-bin chart and download its PNG or CSV. If no current analysis exists, the page can display a complete, timestamped production snapshot from `prediction_log.csv` for that target date. A saved forecast with synthetic bin boundaries is labeled explicitly and is for inspection only.
+
+**Kalshi Market Comparison.** Compare prices, normalized market probabilities and model estimates at the stated quote time. Expand a bin to see the full question, resolution terms and links. Quote freshness measures the age of the API snapshot. Always verify the executable price on screen.
+
+**Betting Recommendations.** Read the ranked sides. If the selection qualifies, use **Generate manual email draft**. The dashboard checks the book and log again at the time of the click. Inspect the exact ticker, question, side, entry price, stake and probability. Refresh if prices change or the five-minute window expires. Attach the screenshot and send the email yourself.
+
+**Bet Tracker.** Use a single shared private log for the team. Only after sending, enter the actual send time, upload the same PNG or JPEG screenshot, check the confirmation and press **Record submitted bet**. A valid on-time email can be logged later. The checks use the email time. Recording saves `bets/bet_log.csv` and a screenshot reference under `bets/screenshots/`. Older or CLI-only records can have a blank reference. **Check public settlement results** updates resolved contracts. Available cash includes payouts. Remaining betting capacity also accounts for the cumulative stake allowance and unused bet slots. Only settlements confirmed within the deadline count in course summary statistics.
+
+The team must submit five bets on distinct events, with a $1,000 virtual bankroll and at most $200 per event. Submission opened December 2, 2026 ET. The latest permitted settlement is December 21 at 11:59 PM ET. The final email deadline is December 22 at 8:30 AM ET, and the market must still be open at submission. The default `bets/`, including drafts, screenshots and practice files, is ignored by Git. Keep a custom `BETS_DIR` outside the checkout or explicitly ignored.
+
+**Model Performance.** Build the expanded history, download the actual historical contract bins and run the rolling validation:
+
+```bash
+python -m src.build_dataset --expanded
+python -m src.kalshi_history
+python -m src.validate_model --experimental
+```
+
+Select a lead time. MAE is the average absolute difference between the predicted and observed high in °F. Bin Brier averages the squared probability errors over six contracts. The tracker uses a separate binary Brier score for each submitted side, `(submitted probability − outcome)²`, where the outcome is 1 for a win and 0 for a loss. RPS measures cumulative probability error across ordered temperatures, so it accounts for distance. Lower is better for all three validation scores.
+
+The calibration chart groups forecasts with similar probabilities. If bins forecast near 30% occurred 30% of the time, the group sits on the diagonal. The dashboard reads generated validation cases, checks their observed high against the local CLI table, and filters to actual Kalshi bins. Comparisons between models use matching target dates and leads. Older validation files can supply metrics. Regenerate them for per-bin calibration. Report downloads include the sample dates and source.
+
+For a **historical replay**, select that data source, choose a target date covered by both the weather and Kalshi archives, and click **Load forecast**. Replays are read-only. Synthetic test fixtures live in temporary test directories and never seed the official tracker.
+
+The station locator uses NYC Department of City Planning geography. The marker uses the Central Park station coordinates from the project configuration. [Map data source](https://github.com/dwillis/nyc-maps)
