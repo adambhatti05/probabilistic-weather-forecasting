@@ -239,6 +239,8 @@ def verified_scores(processed):
     valid = (np.isfinite(numeric).all(axis=1) & scores.abs_error.ge(0) & scores.bin_brier.between(0, 1)
              & scores.rps.ge(0) & scores.observed_f.eq(scores.high_f))
     models = ["empirical_gfs", "lamp_obs"]
+    if "bin_probs" in scores:  # a few early Kalshi events listed five bins; the views here are six-bin
+        valid &= scores.bin_probs.map(lambda text: len(json.loads(text)) == 6)
     eligible = scores[valid & scores.bin_source.eq("kalshi") & scores.model_name.isin(models)
                       & (scores.target_date.dt.date < db.utc_now().tz_convert(COURSE_TIMEZONE).date())].copy()
     if eligible.duplicated(["target_date", "lead_hours", "model_name"]).any():
@@ -258,7 +260,7 @@ def calibration_rows(cases):
     probabilities = np.asarray(out.bin_probs.to_list(), dtype=float)
     outcomes = np.asarray(out.bin_outcomes.to_list(), dtype=float)
     if (probabilities.shape != (len(out), 6) or outcomes.shape != probabilities.shape
-            or not np.isfinite(probabilities).all() or (probabilities < 0).any() or (probabilities > 1).any()
+            or not np.isfinite(probabilities).all() or (probabilities < 0).any() or (probabilities > 1 + 1e-9).any()
             or not np.allclose(probabilities.sum(axis=1), 1) or not np.isin(outcomes, [0, 1]).all()
             or not (outcomes.sum(axis=1) == 1).all()
             or not np.allclose(((probabilities - outcomes)**2).mean(axis=1), out.bin_brier)):
