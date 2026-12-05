@@ -78,6 +78,12 @@ def axes(title, height=3.0):
     return fig, ax
 
 
+def missing_data(snap):
+    """Say plainly which input is missing, instead of leaving it folded away."""
+    if snap and snap.messages:
+        st.warning("Not available for this event:\n\n" + "\n".join(f"- **{name}** · {message}" for name, message in snap.messages.items()))
+
+
 def source_details(snap):
     if snap:
         decision = f" · Decision {local_time(snap.decision)}" if snap.decision is not None else ""
@@ -198,106 +204,253 @@ def probabilities(snap, target, mode):
     csv_download(view.assign(target_date=target, model=db.bet_model(), source=source, decision_utc=stamp.isoformat()), "temperature-probabilities.csv")
 
 
+PCT = "%.1f%%"
+GLOSSARY = """
+| Number | Meaning |
+|---|---|
+| **YES / NO** | YES wins when the day's official high lands **inside** the bracket. NO wins when it lands **outside**. NO probability = 100% − YES probability. |
+| **Model probability** | Our own weather forecast: the share of the fitted temperature distribution that falls in the bracket. Uses no market prices. |
+| **Market-implied probability** | What Kalshi's quotes say. For each bracket take the midpoint of the YES bid and YES ask, then divide by the sum of the six midpoints so they total 100%. It is an estimate of the market's opinion, **not a price you can buy at**. |
+| **Blended probability** | (1 − market weight) × model + market weight × market. This is the probability every bet is judged on. |
+| **Win probability** | The blended probability that the side you buy wins: blended YES for a YES contract, blended NO for a NO contract. |
+| **Executable price** | What one contract costs right now and pays $1 if it wins. Buy YES at the YES ask. Buy NO at 1 − YES bid (Kalshi shows this as the NO ask). The spread is YES ask − YES bid. |
+| **Edge (pp)** | Win probability − executable price, in percentage points. A 58% win probability at a $0.49 price is a 9-point edge. A 58% chance is not a 58-cent price. |
+| **Expected value per $1** | Win probability ÷ price − 1. Average profit per dollar staked if the probability is right. |
+| **Kelly stake** | Kelly fraction × (win probability − price) ÷ (1 − price) × $1,000, capped at $200 per event and rounded down to whole dollars. |
+| **Expected profit** | Stake × (win probability ÷ price − 1). An average over many such bets, **not a guarantee**: a single bet either pays stake ÷ price or loses the whole stake. |
+"""
+
+
+def strategy_caption(strategy, source):
+    st.caption(f"Strategy · {source} · market weight {strategy.market_weight:.2f} · minimum edge {100*strategy.min_edge:.0f} pp · "
+               f"{strategy.kelly_fraction:.2f} × Kelly · minimum win probability {strategy.min_win_prob:.0%} · "
+               f"maximum spread ${strategy.max_spread:.2f} · fee {strategy.fee_rate:.2f}")
+    if source == "built-in example defaults":
+        st.warning("No strategy.local.json was found, so the neutral example parameters are in use (no minimum win probability). "
+                   "Copy the team's private strategy file into this folder before trusting a recommendation.")
+    if strategy.fee_rate == 0:
+        st.caption("Fee 0 follows the course scoring rule (profit = stake ÷ price − stake). A real Kalshi order would also pay "
+                   f"a taker fee of about {betting.KALSHI_TAKER_FEE_RATE:.2f} × price × (1 − price) per contract.")
+
+
 @st.fragment(run_every="30s")
-def market_comparison(snap):
+def market_comparison(snap, strategy):
     if not snap or snap.markets.empty:
-        st.info("Load an event to view its six contracts and executable prices.")
+        st.info("Load an event to compare the forecast with its six Kalshi contracts.")
+        missing_data(snap)
         source_details(snap)
         return
-    m = snap.markets.sort_values("low_f").reset_index(drop=True)
-    analysis = snap.analysis
-    yes = analysis["candidates"].query("side == 'YES'").set_index("ticker") if analysis else None
-    no = analysis["candidates"].query("side == 'NO'").set_index("ticker") if analysis else None
     hist = snap.mode == "Historical replay"
     source_details(snap)
     st.caption("Historical candle prices at the archived decision." if hist else quote_caption(snap))
-    book = pd.DataFrame({"Bin":m.label, "YES bid ($)":m.yes_bid, "YES ask ($)":m.yes_ask,
-                         "NO price ($)":m.ticker.map(no.price) if analysis else 1 - m.yes_bid,
-                         "Midpoint ($)":(m.yes_bid + m.yes_ask)/2,
-                         "Market implied (%)":100*betting.market_implied_probabilities(m.yes_bid, m.yes_ask)})
-    if analysis:
-        book["Model YES (%)"] = 100*m.ticker.map(yes.model_prob_yes)
-        book["YES edge (pp)"] = 100*m.ticker.map(yes.edge)
-        book["YES EV ($ per $1)"] = m.ticker.map(yes.expected_return)
-    book["Quote time (ET)"] = m.quote_at_utc.map(local_time)
-    st.dataframe(book.round(4), hide_index=True, width="stretch")
-    st.caption("The midpoint is halfway between the YES bid and ask. Market-implied probabilities rescale all six midpoints to sum to 100%. Edge and EV use the blended probability and the cost to enter.")
-    st.subheader("Contract questions")
+    m = snap.markets.sort_values("low_f").reset_index(drop=True)
     event = m.event_ticker.iloc[0]
-    event_url = db.contract_url(KALSHI_SERIES_TICKER, event)
+    url = data.event_url(event)
+    if snap.analysis:
+        cmp = data.probability_comparison(snap.analysis)
+    else:  # a book without a forecast: market side only
+        market = betting.market_implied_probabilities(m.yes_bid, m.yes_ask)
+        cmp = pd.DataFrame({"ticker":m.ticker, "label":m.label, "market_yes":market, "market_no":1 - market,
+                            "yes_bid":m.yes_bid, "yes_ask":m.yes_ask, "no_bid":1 - m.yes_ask, "no_ask":1 - m.yes_bid,
+                            "spread":m.yes_ask - m.yes_bid, "event_url":url})
+        st.warning("No forecast is available for this event, so only the market side is shown. " + snap.messages.get("Forecast", ""))
+    sources = [(key, name) for key, name in (("model", "Model"), ("market", "Market"), ("blend", "Blended")) if f"{key}_yes" in cmp]
+
+    st.subheader("1 · Probabilities: our model, Kalshi, and the blend")
+    st.markdown("**YES** = the day's high lands *inside* the bracket. **NO** = it lands *outside*. NO is always 100% − YES. "
+                "These are probabilities, not prices.")
+    if snap.analysis:
+        gap = cmp.loc[cmp.model_minus_market.abs().idxmax()]
+        st.markdown(f"Largest disagreement · **{gap.label}** · model {gap.model_yes:.1%} against market {gap.market_yes:.1%} "
+                    f"({100*gap.model_minus_market:+.1f} pp). The model is {'more' if gap.model_minus_market > 0 else 'less'} "
+                    "confident than Kalshi that the high lands in this bracket.")
+        fig, ax = axes(f"Chance of YES per bracket  ·  {snap.target:%b %d, %Y}", 3.2)
+        x, width = np.arange(len(cmp)), .27
+        for i, (key, name, color) in enumerate((("model", "Weather model", TEAL), ("market", "Kalshi market", GOLD), ("blend", "Blend", NAVY))):
+            bars = ax.bar(x + (i - 1)*width, cmp[f"{key}_yes"], width=width, color=color, label=name)
+            ax.bar_label(bars, labels=[f"{v:.0%}" for v in cmp[f"{key}_yes"]], padding=2, color=NAVY, fontsize=7)
+        ax.set_xticks(x, cmp.label, rotation=12, ha="right")
+        ax.yaxis.set_major_formatter(PercentFormatter(1))
+        ax.set_ylim(0, min(1.12, max(.1, cmp[[f"{k}_yes" for k, _ in sources]].to_numpy().max()*1.2)))
+        ax.legend(frameon=False, fontsize=8, ncols=3, loc="upper right")
+        show_figure(fig, "probability-comparison.png")
+    probs = pd.DataFrame({"Temperature":cmp.label})
+    for side in ("yes", "no"):
+        for key, name in sources:
+            probs[f"{name} {side.upper()}"] = 100*cmp[f"{key}_{side}"]
+    if snap.analysis:
+        probs["Model − Market (pp)"] = 100*cmp.model_minus_market
+    probs["Kalshi"] = cmp.event_url
+    config = {name:st.column_config.NumberColumn(format=PCT) for name in probs.columns if name.endswith((" YES", " NO"))}
+    config["Model − Market (pp)"] = st.column_config.NumberColumn(format="%+.1f", help="Model YES minus market YES, in percentage points. Positive: the model thinks this bracket is likelier than Kalshi does.")
+    config["Kalshi"] = st.column_config.LinkColumn(display_text="Open event", help="Kalshi has one page per event, not per bracket. Find this row's bracket on that page.")
+    st.dataframe(probs, hide_index=True, width="stretch", column_config=config)
+    totals = " · ".join(f"{name} {cmp[f'{key}_yes'].sum():.2%}" for key, name in sources)
+    st.caption(f"YES totals across the six brackets · {totals}. Model = our forecast alone. Market = each bracket's bid/ask midpoint "
+               f"divided by the sum of the six midpoints. Blended = (1 − {strategy.market_weight:.2f}) × model + {strategy.market_weight:.2f} × market.")
+
+    st.subheader("2 · Prices you can actually buy at")
+    prices = pd.DataFrame({"Temperature":cmp.label, "Ticker":cmp.ticker, "Buy YES ($)":cmp.yes_ask, "Buy NO ($)":cmp.no_ask,
+                           "YES bid ($)":cmp.yes_bid, "Spread ($)":cmp.spread, "Midpoint ($)":(cmp.yes_bid + cmp.yes_ask)/2,
+                           "Quote read (ET)":m.quote_at_utc.map(local_time), "Kalshi":cmp.event_url})
+    st.dataframe(prices, hide_index=True, width="stretch", column_config={
+        **{name:st.column_config.NumberColumn(format="%.2f") for name in ("Buy YES ($)", "Buy NO ($)", "YES bid ($)", "Spread ($)")},
+        "Midpoint ($)":st.column_config.NumberColumn(format="%.3f", help="Only used to estimate the market's probability. Nobody can trade at the midpoint."),
+        "Kalshi":st.column_config.LinkColumn(display_text="Open event")})
+    st.caption("Buy YES = the YES ask. Buy NO = 1 − YES bid, which Kalshi lists as the NO ask. Each contract pays $1 if it wins. "
+               "A price is what you pay; it equals the probability only by coincidence. Buying YES and NO of one bracket costs "
+               "$1 plus the spread, which is the market maker's margin.")
+    with st.expander("What each number means"):
+        st.markdown(GLOSSARY)
+
+    st.subheader("Contract questions")
     endpoint = "historical/markets" if hist else "markets"
     contract_links = m.ticker.map(lambda ticker: f"{ds.KALSHI_BASE}/{endpoint}/{quote(ticker, safe='')}")
     for row in m.itertuples():
         with st.expander(f"{row.label}　·　{row.ticker}"):
             st.write(row.title)
-            st.write(f"YES outcome · {row.label}")
+            st.write(f"YES wins · the high is {row.label}　/　NO wins · any other temperature")
             st.write(row.rules_primary)
-            st.markdown(f"[Open Kalshi event]({event_url})　·　[Public contract details]({contract_links.iloc[row.Index]})")
-    book["Ticker"], book["Question"], book["Rules"], book["Event URL"] = m.ticker, m.title, m.rules_primary, event_url
-    book["Contract details URL"] = contract_links
-    csv_download(book.assign(source=snap.mode, decision_utc=snap.decision.isoformat()), "kalshi-market-comparison.csv")
+            st.markdown(f"[Open the event on Kalshi]({url}) and find the row **{row.label}**　·　"
+                        f"[Raw contract data (API)]({contract_links.iloc[row.Index]})")
+    export = probs.merge(prices, on=["Temperature", "Kalshi"])
+    export["Question"], export["Rules"], export["Contract details URL"] = m.title, m.rules_primary, contract_links
+    csv_download(export.assign(source=snap.mode, decision_utc=snap.decision.isoformat(), market_weight=strategy.market_weight),
+                 "kalshi-market-comparison.csv")
 
 
 def quote_caption(snap):
     stamp = pd.to_datetime(snap.markets.quote_at_utc, utc=True).min()
     age = db.utc_now() - stamp
     fresh = pd.Timedelta(0) <= age <= db.QUOTE_LIFETIME
-    return f"{'Fresh' if fresh else 'Expired'} at last check · Oldest quote {local_time(stamp)} · Five-minute draft window."
+    return (f"{'Fresh' if fresh else 'Expired'} at last check · Prices read from Kalshi {local_time(stamp)} · "
+            "Five-minute window; the book is read again when a draft is generated.")
+
+
+def recommendation_card(card, strategy, historical):
+    with st.container(border=True):
+        st.html(f'<div class="kicker">{"Historical selection · not tradable" if historical else "Recommended bet"}</div>')
+        st.markdown(f"## BUY {card['side']} · {card['label']}")
+        st.markdown(
+            f"- **Market** · NYC daily high temperature (Central Park)\n"
+            f"- **Date** · {card['target_date']:%A, %B %d, %Y}\n"
+            f"- **Temperature bracket** · {card['label']}\n"
+            f"- **Position** · BUY {card['side']} — wins if the high lands **{card['wins_when']}**\n"
+            f"- **Contract ticker** · `{card['ticker']}`")
+        st.link_button(f"Open {card['event_ticker']} on Kalshi", card["url"], icon=":material/open_in_new:")
+        st.caption(f"Kalshi has one page per event, not per bracket. On that page choose the row **{card['label']}** and the "
+                   f"**{card['side'].title()}** button. The order ticket should show `{card['ticker']}`.")
+        a, b, c, d = st.columns(4)
+        a.metric("Model YES", f"{card['model_yes']:.1%}", help="Our weather forecast alone: chance the high lands inside this bracket.")
+        b.metric("Market YES", f"{card['market_yes']:.1%}", help="Kalshi's opinion: this bracket's bid/ask midpoint divided by the sum of all six midpoints. Not a price.")
+        c.metric("Blended YES", f"{card['blend_yes']:.1%}", help=f"(1 − {strategy.market_weight:.2f}) × model + {strategy.market_weight:.2f} × market.")
+        d.metric("Blended NO", f"{card['blend_no']:.1%}", help="100% − blended YES: chance the high lands outside this bracket.")
+        a, b, c, d = st.columns(4)
+        a.metric(f"Executable {card['side']} price", f"${card['price']:.2f}",
+                 help="What one contract costs now; it pays $1 if it wins. YES is bought at the YES ask, NO at 1 − YES bid. Never a midpoint.")
+        b.metric("Edge", f"{100*card['edge']:+.1f} pp", help="Win probability minus price. The win probability is the blended probability of the side being bought.")
+        c.metric("Expected value per $1", f"{card['expected_return']:+.3f}", help="Win probability ÷ price − 1: average profit per dollar staked if our probability is right.")
+        d.metric("Suggested stake", f"${card['stake']:,.0f}",
+                 help=f"{strategy.kelly_fraction:.2f} × Kelly × $1,000, capped at ${strategy.max_stake:.0f}. Full Kelly here is {card['kelly_full']:.1%} of the bankroll.")
+        a, b, c, d = st.columns(4)
+        a.metric("Win probability", f"{card['win_prob']:.1%}", help="Blended probability that this side wins. This is the probability that goes into the email.")
+        b.metric("Expected profit", f"{'−' if card['expected_profit'] < 0 else '+'}${abs(card['expected_profit']):,.2f}", help="Stake × (win probability ÷ price − 1). An average over many such bets, not a guarantee.")
+        c.metric("If it wins", f"+${card['payout_if_win'] - card['stake']:,.2f}", help=f"Payout ${card['payout_if_win']:,.2f} = stake ÷ price, about {card['contracts']:.0f} contracts.")
+        d.metric("If it loses", f"−${card['stake']:,.0f}", help="The whole stake.")
+        st.info(card["why"])
+        st.caption(f"YES bid ${card['yes_bid']:.2f} · YES ask ${card['yes_ask']:.2f} · spread ${card['spread']:.2f}. "
+                   f"A {card['win_prob']:.0%} win probability is not a {card['win_prob']*100:.0f}-cent price: the price is what the "
+                   "market charges, the probability is what we believe.")
 
 
 @st.fragment(run_every="30s")
 def recommendations(snap, strategy, source):
-    if not snap or not snap.analysis:
-        st.info("NO BET · A fitted forecast and a valid six-contract book are required.")
+    try:
+        log = data.official_log(PRIVATE)
+        status = data.trade_status(snap, strategy, source, log)
+    except DATA_ERRORS as exc:
+        log, status = None, {"state":"blocked", "reasons":[str(exc)], "checks":[]}
+    state = status["state"]
+    if state == "empty":
+        st.info("NO BET · Nothing is loaded. Press **Load forecast** to read the weather guidance and the Kalshi book.")
+        return
+    historical = state == "replay"
+    analysis = snap.analysis
+    if state == "blocked":
+        st.error("**NO BET — Market unavailable, closed, stale, or forecast unavailable.**\n\n" + "\n".join(f"- {r}" for r in status["reasons"]))
+    elif state == "no_edge":
+        st.warning("**NO BET — the market is open and the forecast is valid, but no side passes the strategy filters.**\n\n"
+                   "Closest candidates:\n" + "\n".join(f"- {r}" for r in status["reasons"]))
+    elif historical:
+        st.info("Historical replay · research only. Prices and ranking apply to the archived decision time and cannot be traded.")
+        if analysis and analysis["bet"] is None:
+            st.info("NO BET · No side passed the price, spread, probability, edge and stake filters at that time.")
+    if status["checks"]:
+        failed = sum(not c["ok"] for c in status["checks"])
+        with st.expander(f"Live-market safety checks · {len(status['checks']) - failed} of {len(status['checks'])} passed", expanded=bool(failed)):
+            for check in status["checks"]:
+                st.markdown(f"{'✅' if check['ok'] else '❌'} **{check['check']}** · {check['detail']}")
+            st.caption("All checks must pass before a bet is shown. The Kalshi book is read again when a draft is generated, "
+                       "and the draft is refused if the recommended contract or side changed.")
+    if not analysis:
+        if historical:
+            missing_data(snap)
         source_details(snap)
         return
-    analysis = snap.analysis
-    historical = snap.mode == "Historical replay"
-    candidates = analysis["candidates"].sort_values(["passes", "expected_log_growth", "edge"], ascending=False)
-    allowed = False
-    if historical:
-        st.info("Historical replay · The prices and ranking below apply only to the archived decision.")
-    elif analysis["bet"] is not None:
-        try:
-            data.checked_proposal(snap, strategy, source, data.official_log(PRIVATE))
-            allowed = True
-        except DATA_ERRORS as exc:
-            st.warning(f"NO BET · {exc}")
+    card = data.recommendation(snap, strategy)
+    if card and (state == "actionable" or historical):
+        recommendation_card(card, strategy, historical)
     st.caption(f"Ranking at {local_time(snap.decision)}" + ("" if historical else f" · {quote_caption(snap)}"))
-    if analysis["bet"] is None:
-        st.info("NO BET · No side passed the price, spread, probability, edge and stake filters.")
-    elif allowed or historical:
-        best = analysis["bet"]
-        st.subheader(f"{'Historical selection' if historical else 'Top qualifying opportunity'} · {best.side} {best.label}")
-        a, b, c = st.columns(3)
-        a.metric("Win probability", f"{best.win_prob:.2%}")
-        b.metric("Executable price", f"${best.price:.4f}")
-        c.metric("Suggested stake", f"${best.stake:,.0f}")
-    show = pd.DataFrame({"Bin":candidates.label, "Side":candidates.side, "Qualifies at snapshot":candidates.passes,
-                         "Win (%)":100*candidates.win_prob, "Price ($)":candidates.price, "Edge (pp)":100*candidates.edge,
-                         "EV ($ per $1)":candidates.expected_return, "Kelly stake ($)":candidates.stake,
-                         "EV at stake ($)":candidates.expected_profit, "Expected log growth":candidates.expected_log_growth})
-    show["Ranking explanation"] = [
-        (f"Passes · {row.edge:+.1%} edge at a {row.spread:.1%} spread; log growth {row.expected_log_growth:.5f}."
-         if row.passes else "Quote fails a trading filter." if not row.tradeable
-         else "Quote is tradeable; this side falls short of a strategy threshold.")
-        for row in candidates.itertuples()
-    ]
-    st.dataframe(show.round(5), hide_index=True, width="stretch")
-    st.caption("Passing sides rank by expected log growth, which weighs the upside and downside at the suggested stake. A larger edge alone can still rank lower. Stakes on screened-out rows show the sizing calculation only.")
-    csv_download(show.assign(ticker=candidates.ticker, target_date=snap.target.date(), source=snap.mode, decision_utc=snap.decision.isoformat()), "candidate-ranking.csv")
-    if allowed:
+    strategy_caption(strategy, source)
+    if log is not None and not historical:
+        pace = data.pacing(log, snap.target, strategy)
+        st.caption(f"Official bets recorded {pace['placed']} of {COURSE_BETS} · events left in the window including this one {pace['events_left']}.")
+        if pace["must_bet"] and state != "actionable":
+            st.warning("Calendar warning · the bets still to place equal the events left, so skipping this event makes five bets impossible. "
+                       "The dashboard never forces a bet. Run `python -m src.daily_bet`, which applies the forced-bet rule, and review its draft.")
+    with st.expander("What each number means"):
+        st.markdown(GLOSSARY)
+
+    st.subheader("All twelve candidates")
+    candidates = analysis["candidates"].sort_values(["passes", "expected_log_growth", "edge"], ascending=False)
+    urls = snap.markets.set_index("ticker").event_ticker.map(data.event_url)
+    model_yes, market_yes = candidates.model_prob_yes, candidates.market_prob_yes
+    is_yes = candidates.side.eq("YES")
+    show = pd.DataFrame({"Bracket":candidates.label, "Side":candidates.side, "Qualifies":candidates.passes,
+                         "Model win (%)":100*np.where(is_yes, model_yes, 1 - model_yes),
+                         "Market win (%)":100*np.where(is_yes, market_yes, 1 - market_yes),
+                         "Blended win (%)":100*candidates.win_prob, "Price ($)":candidates.price, "Edge (pp)":100*candidates.edge,
+                         "EV per $1":candidates.expected_return, "Kelly stake ($)":candidates.stake,
+                         "Expected profit ($)":candidates.expected_profit, "Expected log growth":candidates.expected_log_growth})
+    show["Why"] = [
+        f"Passes · {100*row['edge']:+.1f} pp edge at a ${row['spread']:.2f} spread." if row["passes"]
+        else "Fails · " + "; ".join(data.filter_failures(row, strategy)) + "."
+        for _, row in candidates.iterrows()]
+    show["Ticker"] = candidates.ticker
+    show["Kalshi"] = candidates.ticker.map(urls)
+    st.dataframe(show, hide_index=True, width="stretch", column_config={
+        **{name:st.column_config.NumberColumn(format=PCT) for name in ("Model win (%)", "Market win (%)", "Blended win (%)")},
+        "Price ($)":st.column_config.NumberColumn(format="%.2f"), "Edge (pp)":st.column_config.NumberColumn(format="%+.1f"),
+        "EV per $1":st.column_config.NumberColumn(format="%+.3f"), "Kelly stake ($)":st.column_config.NumberColumn(format="%.0f"),
+        "Expected profit ($)":st.column_config.NumberColumn(format="%+.2f"), "Expected log growth":st.column_config.NumberColumn(format="%.5f"),
+        "Kalshi":st.column_config.LinkColumn(display_text="Open event")})
+    st.caption("Both sides of every bracket. Each row's win probability is for the side in that row (NO = 100% − YES). Edge, EV and stake use "
+               "the blended win probability and the executable price. Among qualifying rows the rule takes the highest expected log growth, "
+               "which weighs gain and loss at the suggested stake, so the largest edge alone does not always win. Stakes on rows that fail are shown for the arithmetic only.")
+    csv_download(show.assign(target_date=snap.target.date(), source=snap.mode, decision_utc=snap.decision.isoformat()), "candidate-ranking.csv")
+    if state == "actionable":
         if st.button("Generate manual email draft", type="primary"):
             try:
                 draft = data.save_draft(snap, strategy, source, PRIVATE)
                 st.session_state["draft_preview"] = (snap.decision.isoformat(), draft)
             except DATA_ERRORS as exc:
-                st.error(str(exc))
+                st.error(f"NO BET — the draft was refused. {exc}")
     preview = st.session_state.get("draft_preview")
     if preview and preview[0] == snap.decision.isoformat():
         st.text_area("Prepared draft", preview[1], disabled=True, height=240)
         st.download_button("Download email draft", preview[1], "bet-draft.txt", "text/plain", on_click="ignore")
-        st.caption("Check the exact price and attach the screenshot before sending. Record the actual send time in Bet Tracker.")
+        st.caption("The Kalshi book was read again for this draft. Check the exact price on Kalshi and attach the screenshot before sending. "
+                   "Nothing is sent or traded by this dashboard. Record the actual send time in Bet Tracker.")
 
 
 def tracker(strategy):
@@ -408,30 +561,55 @@ def main():
         st.markdown("**Forecast controls**")
         st.caption(f"Betting model · {model_name}")
         mode = st.selectbox("Data source", ["Live market", "Historical replay"])
-        initial = db.default_target(now) if mode == "Live market" else now - pd.Timedelta(days=2)
-        target = st.date_input("Target date (New York)", value=initial.date(), key=f"date-{mode}")
+        live = mode == "Live market"
+        auto = live and st.toggle("Pick the open market automatically", value=True,
+                                  help="Asks Kalshi which NYC high-temperature events are open for trading and loads the nearest one "
+                                       "with a usable forecast. Switch off to choose any date yourself.")
+        if auto:
+            manual = None
+        else:
+            initial = db.default_target(now) if live else now - pd.Timedelta(days=2)
+            manual = st.date_input("Target date (New York)", value=initial.date(), key=f"date-{mode}")
         refresh = st.button("Load forecast", icon=":material/refresh:", type="primary", width="stretch")
+        note = st.empty()
     st.html('<div class="kicker">NYC daily high temperature &nbsp;/&nbsp; Kalshi</div>')
     st.title(section)
     strategy, strategy_source = betting.load_strategy()
     db.check_strategy(strategy)
-    selection = (target, mode, strategy, model_name)
+    selection = (auto, manual, mode, strategy, model_name)
     if selection != st.session_state.get("selection"):
         st.session_state.selection = selection
-        st.session_state.pop("snapshot", None)
-        st.session_state.pop("draft_preview", None)
+        for key in ("snapshot", "draft_preview", "open_days"):
+            st.session_state.pop(key, None)
     if refresh:
         st.session_state.pop("snapshot", None)
         st.session_state.pop("draft_preview", None)
         with st.spinner("Loading weather guidance and the market book…"):
-            st.session_state.snapshot = data.load_snapshot(target, mode, strategy)
+            days = data.live_targets(db.utc_now()) if auto else [manual]
+            st.session_state.open_days = days if auto else None
+            for day in days:  # nearest open event first; move on only if it has no usable forecast and book
+                loaded = data.load_snapshot(day, mode, strategy)
+                if loaded.analysis or "snapshot" not in st.session_state:
+                    st.session_state.snapshot = loaded
+                if loaded.analysis:
+                    break
+    snap = st.session_state.get("snapshot")
+    target = snap.target.date() if snap else manual if manual else db.default_target(now).date()
+    if auto:
+        days = st.session_state.get("open_days")
+        if snap is None:
+            note.caption("Press Load forecast. The nearest open Kalshi event is selected for you.")
+        else:
+            others = ", ".join(f"{day:%b %d}" for day in days or [] if day.date() != target)
+            note.caption(f"Loaded · {pd.Timestamp(target):%a %b %d} · {db.kalshi_event_ticker(KALSHI_SERIES_TICKER, target)}"
+                         + (f". Also open · {others} (switch off automatic to load it)." if others else "."))
     snap = st.session_state.get("snapshot")
     if section == SECTIONS[0]:
         overview(snap, target, now.date())
     elif section == SECTIONS[1]:
         probabilities(snap, target, mode)
     elif section == SECTIONS[2]:
-        market_comparison(snap)
+        market_comparison(snap, strategy)
     elif section == SECTIONS[3]:
         recommendations(snap, strategy, strategy_source)
     elif section == SECTIONS[4]:

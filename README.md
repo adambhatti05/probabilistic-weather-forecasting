@@ -59,7 +59,7 @@ With the virtual environment active and requirements installed, launch from the 
 streamlit run dashboard.py
 ```
 
-Open `http://127.0.0.1:8501`. The six sections cover the daily forecast, bin probabilities, market quotes, recommendations, the private official log and historical model performance. Select a target date and click **Load forecast**. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
+Open `http://127.0.0.1:8501`. The six sections cover the daily forecast, bin probabilities, market quotes, recommendations, the private official log and historical model performance. Click **Load forecast**: the nearest event that is open for trading on Kalshi is selected automatically (switch that off to pick any date, or use **Historical replay**). Market Comparison shows model, market and blended probabilities for YES and NO next to the prices a buyer pays; Betting Recommendations shows one recommended contract with its ticker and Kalshi link, or **NO BET** with the reason. On Windows: `py -m venv .venv`, `.venv\Scripts\Activate.ps1`, `pip install -r requirements.txt`, `python -m src.build_dataset --skip-ghcn --skip-kalshi`, `streamlit run dashboard.py`. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
 
 ### Reproduce every number and figure
 

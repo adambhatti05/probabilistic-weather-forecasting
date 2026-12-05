@@ -201,6 +201,26 @@ def test_performance_only_compares_verified_matching_days(tmp_path):
         data.calibration_rows(cases)
 
 
+def test_calibration_survives_five_bin_events_and_rounding(tmp_path):
+    """Three December 2023 Kalshi events listed five bins, and a sum of float masses can end a hair above 1."""
+    folder = tmp_path / "processed"
+    validation_fixture(folder)
+    path = folder / "validation_scores.csv"
+    scores = pd.read_csv(path)
+    extra = scores[scores.target_date.eq("2025-12-01")].assign(target_date="2025-11-30")
+    extra["bin_probs"], extra["bin_outcomes"] = "[0.2, 0.2, 0.2, 0.2, 0.2]", "[0.0, 0.0, 1.0, 0.0, 0.0]"
+    extra["bin_brier"] = 0.16
+    certain = scores[scores.target_date.eq("2025-12-01")].assign(target_date="2025-11-29")
+    certain["bin_probs"], certain["bin_outcomes"] = json.dumps([0.0, 0.0, 1 + 7e-16, 0.0, 0.0, 0.0]), "[0.0, 0.0, 1.0, 0.0, 0.0, 0.0]"
+    certain["bin_brier"] = 0.0
+    pd.concat([scores, extra, certain]).to_csv(path, index=False)
+    pd.DataFrame({"date":pd.date_range("2025-11-29", periods=5), "high_f":[42., 42., 42., 45., 42.]}).to_csv(
+        folder / "observed_highs.csv", index=False)
+    cases = data.verified_scores(folder)
+    assert sorted(cases.target_date.dt.strftime("%m-%d").unique()) == ["11-29", "12-01"]
+    assert data.calibration_rows(cases).forecast_count.sum() == 24
+
+
 def test_dashboard_sections_with_empty_files(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = AppTest.from_file(APP, default_timeout=20).run()
@@ -222,7 +242,8 @@ def test_dashboard_sections_with_data(snapshot, tmp_path, monkeypatch):
     assert app.metric[0].value.endswith("°F")
     for section in ["Temperature Probabilities", "Kalshi Market Comparison", "Betting Recommendations", "Model Performance"]:
         app.radio[0].set_value(section).run()
-        assert not app.exception and not app.error and len(app.dataframe) >= 1
+        assert not app.exception and not app.error, (section, [e.value for e in app.error])
+        assert len(app.dataframe) >= 1
         if section == "Betting Recommendations":
             button = next(b for b in app.button if b.label == "Generate manual email draft")
             button.click().run()

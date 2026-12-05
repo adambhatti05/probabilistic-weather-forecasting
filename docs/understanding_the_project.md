@@ -20,7 +20,7 @@ Central Park's KNYC daily climate report is the training outcome. The climate da
 
 The Iowa Environmental Mesonet archives issued weather guidance. NBM blends several weather models. Its NBS bulletin gives a forecast high and an ensemble spread, a measure of disagreement. GFS MOS is a statistical forecast based on the Global Forecast System and past station behavior. LAMP is shorter-range guidance that updates more frequently. NYC ASOS reports are individual Central Park thermometer readings. A reading of 43°F says the day's high has reached at least that temperature. It does not establish the final high.
 
-Kalshi's public market API supplies the six contracts for one event. Each has its own ticker, question, resolution terms and prices. The dashboard links to the event and the individual market's public data. Historical replays use hourly candles that ended at or before the chosen decision time. Historical prices describe an opportunity at that time, with no guarantee of an actual fill.
+Kalshi's public market API supplies the six contracts for one event. Each has its own ticker, question, resolution terms and prices. The dashboard links to the event page (Kalshi has no page for a single bracket) and to the individual market's public API record. Historical replays use hourly candles that ended at or before the chosen decision time. Historical prices describe an opportunity at that time, with no guarantee of an actual fill.
 
 ## From one forecast to six probabilities
 
@@ -51,7 +51,7 @@ streamlit run dashboard.py
 
 On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. Open `http://127.0.0.1:8501`. The project configuration binds the server to the local computer. For live data, the machine needs HTTPS access to `mesonet.agron.iastate.edu` and `api.elections.kalshi.com`. The dashboard uses public market data. Configure the optional draft recipient, team name and strategy locally as described in the README.
 
-**Daily Overview.** Build or refresh the training archive with the following command. Select **Live market**, choose the New York target date and click **Load forecast**. The page shows the mean high, central 80% interval, latest available reading and source timestamps. A market outage can leave a usable weather forecast. A same-day forecast needs a valid observation floor.
+**Daily Overview.** Build or refresh the training archive with the following command. Select **Live market** and click **Load forecast**. With **Pick the open market automatically** on, the dashboard asks Kalshi which events are open for trading and loads the nearest one that also has a usable forecast: the day the command line would choose (tomorrow once its market has opened at 10:00 Eastern, otherwise today) first, then any other open event. Switch it off to choose any date yourself. The page shows the mean high, central 80% interval, latest available reading and source timestamps. A market outage can leave a usable weather forecast. A same-day forecast needs a valid observation floor.
 
 ```bash
 python -m src.build_dataset --skip-ghcn --skip-kalshi
@@ -59,9 +59,40 @@ python -m src.build_dataset --skip-ghcn --skip-kalshi
 
 **Temperature Probabilities.** View the six-bin chart and download its PNG or CSV. If no current analysis exists, the page can display a complete, timestamped snapshot from `prediction_log.csv` for that target date and configured model. A saved forecast with synthetic bin boundaries is labeled explicitly and is for inspection only.
 
-**Kalshi Market Comparison.** Compare prices, normalized market probabilities and model estimates at the stated quote time. Expand a bin to see the full question, resolution terms and links. Quote freshness measures the age of the API snapshot. Always verify the executable price on screen.
+**Kalshi Market Comparison.** Two tables that must not be confused.
 
-**Betting Recommendations.** Read the ranked sides. If the selection qualifies, use **Generate manual email draft**. The dashboard checks the book and log again at the time of the click. Inspect the exact ticker, question, side, entry price, stake and probability. Refresh if prices change or the five-minute window expires. Attach the screenshot and send the email yourself.
+*Probabilities.* For each of the six brackets: model, market and blended probability of YES, and the same three for NO. YES means the day's high lands inside the bracket, NO means outside, so NO = 1 − YES.
+
+| Source | Formula |
+|---|---|
+| Model | share of the fitted distribution of the daily high inside the bracket; uses no prices |
+| Market | `mid_i / Σ mid`, with `mid_i = (YES bid_i + YES ask_i) / 2` over the six brackets |
+| Blended | `(1 − market_weight) × model + market_weight × market`; on the event day, brackets below the high already measured are set to 0 and the rest rescaled |
+
+Each YES column sums to 100%. The chart and the "Model − Market" column show where the forecast and Kalshi disagree.
+
+*Prices.* What a contract costs now: **Buy YES** is the YES ask, **Buy NO** is `1 − YES bid` (Kalshi lists it as the NO ask), plus the YES bid and the spread. The midpoint appears only as the input to the market probability; nobody can trade at it. A price equals a probability only by coincidence.
+
+Expand a bracket to see the full question and resolution terms. Kalshi has a page per event and none per bracket (a market ticker in the address lands on a different day's event), so every link opens the event page and the bracket and ticker are shown beside it.
+
+**Betting Recommendations.** The top of the page is one of three things.
+
+- **Recommended bet**: date, bracket, side, ticker, a button to the Kalshi event, the three YES probabilities, blended NO, the executable price, edge, expected value, stake, expected profit, the win and loss amounts, and one sentence on why this side was chosen.
+- **NO BET — Market unavailable, closed, stale, or forecast unavailable**, with the exact check that failed.
+- **NO BET — no side passes the strategy filters**, with the three closest candidates and the rule each one misses.
+
+A recommendation is shown only when every check passes: six contracts of the right event, status active, inside the open and close times, prices read within five minutes, a forecast for the target date, model and market on the same event, the recommendation priced at the book's ask, and the course rules (window, five bets, one per event, bankroll). The checks are listed on the page with the facts behind them.
+
+| Number | Formula |
+|---|---|
+| Win probability `q` | blended YES for a YES contract, blended NO for a NO contract |
+| Executable price `p` | YES ask, or `1 − YES bid` for NO |
+| Edge | `q − p` |
+| Expected value per $1 | `q / p − 1` |
+| Kelly stake | `floor(min(kelly_fraction × (q − p) / (1 − p) × 1000, 200))` |
+| Expected profit | `stake × (q / p − 1)`; an average, not a guarantee |
+
+**Generate manual email draft** reads the Kalshi book again and repeats the analysis on it. If the recommended contract or side changed, or nothing qualifies any more, the draft is refused; otherwise the draft and the page show the newly read price. Inspect the exact ticker, question, side, entry price, stake and probability, check the price on Kalshi, attach the screenshot and send the email yourself. The dashboard never forces a bet: when the bets still to place equal the events left it says so and points to `python -m src.daily_bet`, which applies the forced-bet rule.
 
 **Bet Tracker.** Use a single shared private log for the team. Only after sending, enter the actual send time, upload the same PNG or JPEG screenshot, check the confirmation and press **Record submitted bet**. A valid on-time email can be logged later. The checks use the email time. Recording saves `bets/bet_log.csv` and a screenshot reference under `bets/screenshots/`. Older or CLI-only records can have a blank reference. **Check public settlement results** updates resolved contracts. Available cash includes payouts. Remaining betting capacity also accounts for the cumulative stake allowance and unused bet slots. Only settlements confirmed within the deadline count in course summary statistics.
 
