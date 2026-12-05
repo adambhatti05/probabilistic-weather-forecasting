@@ -242,7 +242,8 @@ def test_dashboard_sections_with_data(snapshot, tmp_path, monkeypatch):
     assert app.metric[0].value.endswith("°F")
     for section in ["Temperature Probabilities", "Kalshi Market Comparison", "Betting Recommendations", "Model Performance"]:
         app.radio[0].set_value(section).run()
-        assert not app.exception and not app.error and len(app.dataframe) >= 1
+        assert not app.exception and not app.error, (section, [e.value for e in app.error])
+        assert len(app.dataframe) >= 1
         if section == "Betting Recommendations":
             button = next(b for b in app.button if b.label == "Generate manual email draft")
             button.click().run()
