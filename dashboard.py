@@ -634,15 +634,21 @@ def bet_ledger():
     d.metric("Unrealized P&L", f"${summary['unrealized_pnl']:+.2f}")
     st.caption(f"{summary['positions']} recorded positions · ${summary['scaled_actual_stake']:.2f} total at the 100x reference scale · values reflect the last recorded snapshot, not live quotes.")
     if not frame.empty:
-        view = frame[["target_date", "market", "side", "contract", "contracts", "avg_entry_price",
-                      "cost", "payout_if_right", "last_traded_price", "market_value",
-                      "unrealized_pnl", "displayed_return", "status", "snapshot_at_et"]].copy()
+        view = frame[["target_date", "market", "side", "contract", "contract_ticker", "contracts", "avg_entry_price",
+                      "cost", "scaled_actual_stake", "model_name", "model_yes_probability", "market_yes_probability",
+                      "blended_no_probability", "edge_percentage_points", "expected_value_per_dollar",
+                      "recommended_scaled_stake", "payout_if_right", "last_traded_price", "market_value",
+                      "unrealized_pnl", "displayed_return", "status", "position_snapshot_at_et"]].copy()
         view = view.rename(columns={"target_date":"Target", "market":"Market", "side":"Side",
-            "contract":"Contract", "contracts":"Contracts", "avg_entry_price":"Avg entry ($)",
-            "cost":"Actual cost ($)", "payout_if_right":"Payout if right ($)",
+            "contract":"Contract", "contract_ticker":"Ticker", "contracts":"Contracts", "avg_entry_price":"Avg entry ($)",
+            "cost":"Actual cost ($)", "scaled_actual_stake":"Scaled stake ($)", "model_name":"Model",
+            "model_yes_probability":"Model YES probability", "market_yes_probability":"Market YES probability",
+            "blended_no_probability":"Blended NO probability", "edge_percentage_points":"Edge (pp)",
+            "expected_value_per_dollar":"EV per $1", "recommended_scaled_stake":"Recommended scaled stake ($)",
+            "payout_if_right":"Payout if right ($)",
             "last_traded_price":"Last traded ($)", "market_value":"Market value ($)",
             "unrealized_pnl":"Unrealized P&L ($)", "displayed_return":"Displayed return",
-            "status":"Status", "snapshot_at_et":"Snapshot (ET)"})
+            "status":"Status", "position_snapshot_at_et":"Snapshot (ET)"})
         st.dataframe(view, hide_index=True, width="stretch")
         csv_download(frame, "kalshi-position-ledger.csv")
     else:
@@ -661,7 +667,8 @@ def bet_ledger():
             market_value = st.number_input("Market value ($)", min_value=0.0, value=0.09, step=0.01, format="%.2f")
             displayed_return = st.text_input("Displayed return from Kalshi", value="-6%")
             status = st.selectbox("Position status", ["open", "settled"])
-            snapshot_at = st.text_input("Screenshot date/time (ET)", value="2026-12-06")
+            position_snapshot_at = st.text_input("Position screenshot date/time (ET)", value="2026-12-06")
+            model_snapshot_at = st.text_input("Forecast snapshot date/time (ET)", placeholder="Leave blank if unavailable")
             notes = st.text_input("Notes (optional)")
             model_name = st.text_input("Forecast model (leave blank if not preserved)", placeholder="lamp_obs or empirical_gfs")
             model_yes = st.text_input("Model YES probability (%)", placeholder="e.g. 31.4")
@@ -689,9 +696,10 @@ def bet_ledger():
                 "expected_value_per_dollar": float(ev) if ev.strip() else None,
                 "recommended_scaled_stake": float(recommended) if recommended.strip() else None,
                 "contract_ticker": ticker.strip(), "course_project_bet": True,
+                "model_snapshot_at_et": model_snapshot_at.strip(), "position_snapshot_at_et": position_snapshot_at,
                 "course_email_status": "not_recorded",
                 "unrealized_pnl": round(market_value - cost, 2), "displayed_return": displayed_return,
-                "status": status, "snapshot_at_et": snapshot_at,
+                "status": status,
                 "source": "Manually transcribed Kalshi position", "notes": notes,
             }
             positions.add_position(record, POSITION_LOG)
