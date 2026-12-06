@@ -232,7 +232,10 @@ data/raw/*
 data/processed/*
 !data/processed/.gitkeep
 
-# Private betting material: never commit (public repo, course rule)
-bets/
+# Local betting artifacts and submission materials stay untracked. The project-wide
+# Kalshi position ledger and its documentation are intentionally public and tracked.
+bets/*
+!bets/README.md
+!bets/kalshi_positions.csv
 strategy.local.json
 reports/
