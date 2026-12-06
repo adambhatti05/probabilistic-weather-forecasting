@@ -266,3 +266,14 @@ def test_replay_uses_archive_decision_and_never_opens_official_draft(snapshot, m
     with pytest.raises(ValueError, match="live opportunity"):
         data.save_draft(archive, Strategy(), "", tmp_path)
     assert not (tmp_path / "last_proposal.json").exists()
+
+
+def test_personal_position_tracker_is_separate_and_persists(snapshot, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(data, "load_snapshot", lambda *args: snapshot)
+    app = AppTest.from_file(APP, default_timeout=20).run()
+    app.radio[0].set_value("Personal Positions").run()
+    assert not app.exception and not app.error
+    assert "Personal Kalshi positions" in [x.value for x in app.subheader]
+    assert "Actual cost" in [x.label for x in app.metric]
+    assert not (tmp_path / "bets/bet_log.csv").exists()
