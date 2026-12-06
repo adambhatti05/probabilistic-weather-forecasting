@@ -22,7 +22,7 @@ PROCESSED = Path(PROCESSED_DATA_DIR)
 PRIVATE = Path(BETS_DIR)
 POSITION_LOG = PRIVATE / "kalshi_positions.csv"
 SECTIONS = ("Daily Overview", "Temperature Probabilities", "Kalshi Market Comparison",
-            "Betting Recommendations", "Bet Tracker", "Personal Positions", "Model Performance")
+            "Betting Recommendations", "Course Submission Tracker", "Bet Tracker", "Model Performance")
 TEAL, NAVY, GOLD = "#147268", "#183440", "#a86420"
 DATA_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError)
 
@@ -616,23 +616,23 @@ def main():
     elif section == SECTIONS[4]:
         tracker(strategy)
     elif section == SECTIONS[5]:
-        personal_positions()
+        bet_ledger()
     else:
         performance()
 
 
-def personal_positions():
-    """Personal Kalshi holdings; deliberately separate from the five course submissions."""
+def bet_ledger():
+    """Project-wide record of actual Kalshi positions and their forecast context."""
     frame = positions.load_positions(POSITION_LOG)
     summary = positions.position_summary(frame)
-    st.subheader("Personal Kalshi positions")
-    st.caption("Manual snapshots from your Kalshi account. These do not count as course submissions and are not sent to Alessandra.")
+    st.subheader("Kalshi bet ledger")
+    st.caption("Actual Kalshi positions used in the ORCA project dataset. Stakes are also shown at the project's 100x reference-bankroll scale. Course email submissions are tracked separately under Course Submission Tracker.")
     a, b, c, d = st.columns(4)
     a.metric("Actual cost", f"${summary['cost']:.2f}")
     b.metric("Market value", f"${summary['market_value']:.2f}")
     c.metric("Payout if right", f"${summary['payout_if_right']:.2f}")
     d.metric("Unrealized P&L", f"${summary['unrealized_pnl']:+.2f}")
-    st.caption(f"{summary['positions']} recorded positions · values reflect the last manual snapshot, not live quotes.")
+    st.caption(f"{summary['positions']} recorded positions · ${summary['scaled_actual_stake']:.2f} total at the 100x reference scale · values reflect the last recorded snapshot, not live quotes.")
     if not frame.empty:
         view = frame[["target_date", "market", "side", "contract", "contracts", "avg_entry_price",
                       "cost", "payout_if_right", "last_traded_price", "market_value",
@@ -644,10 +644,10 @@ def personal_positions():
             "unrealized_pnl":"Unrealized P&L ($)", "displayed_return":"Displayed return",
             "status":"Status", "snapshot_at_et":"Snapshot (ET)"})
         st.dataframe(view, hide_index=True, width="stretch")
-        csv_download(frame, "private-kalshi-positions.csv")
+        csv_download(frame, "kalshi-position-ledger.csv")
     else:
-        st.info("No personal positions recorded yet. Add the positions shown in your Kalshi account below.")
-    with st.expander("Add a manual position", expanded=frame.empty):
+        st.info("No positions recorded yet. Add each executed Kalshi position here so its forecast and settlement can be evaluated in the final report.")
+    with st.expander("Add an executed Kalshi bet", expanded=frame.empty):
         with st.form("add-personal-position"):
             target = st.date_input("Contract target date", value=pd.Timestamp("2026-12-06").date())
             market = st.text_input("Market question", value="Highest temperature in New York City")
@@ -663,19 +663,39 @@ def personal_positions():
             status = st.selectbox("Position status", ["open", "settled"])
             snapshot_at = st.text_input("Screenshot date/time (ET)", value="2026-12-06")
             notes = st.text_input("Notes (optional)")
-            submitted = st.form_submit_button("Save personal position")
+            model_name = st.text_input("Forecast model (leave blank if not preserved)", placeholder="lamp_obs or empirical_gfs")
+            model_yes = st.text_input("Model YES probability (%)", placeholder="e.g. 31.4")
+            market_yes = st.text_input("Market YES probability (%)", placeholder="e.g. 46.0")
+            blended_yes = st.text_input("Blended YES probability (%)", placeholder="e.g. 38.7")
+            blended_no = st.text_input("Blended NO probability (%)", placeholder="e.g. 61.3")
+            edge_pp = st.text_input("Edge (percentage points)", placeholder="e.g. 6.3")
+            ev = st.text_input("Expected value per $1", placeholder="e.g. 0.115")
+            recommended = st.text_input("Model-recommended scaled stake ($)", placeholder="e.g. 35")
+            ticker = st.text_input("Kalshi contract ticker (if known)")
+            submitted = st.form_submit_button("Save executed bet")
         if submitted:
             record = {
                 "position_id": f"{target.isoformat()}-{contract}-{side}",
                 "target_date": target.isoformat(), "market": market, "contract": contract,
                 "side": side, "contracts": contracts, "avg_entry_price": avg, "cost": cost,
                 "payout_if_right": payout, "last_traded_price": last, "market_value": market_value,
+                "scaled_actual_stake": round(cost * 100, 2), "bankroll_scale": 100,
+                "model_name": model_name.strip(),
+                "model_yes_probability": float(model_yes) / 100 if model_yes.strip() else None,
+                "market_yes_probability": float(market_yes) / 100 if market_yes.strip() else None,
+                "blended_yes_probability": float(blended_yes) / 100 if blended_yes.strip() else None,
+                "blended_no_probability": float(blended_no) / 100 if blended_no.strip() else None,
+                "edge_percentage_points": float(edge_pp) if edge_pp.strip() else None,
+                "expected_value_per_dollar": float(ev) if ev.strip() else None,
+                "recommended_scaled_stake": float(recommended) if recommended.strip() else None,
+                "contract_ticker": ticker.strip(), "course_project_bet": True,
+                "course_email_status": "not_recorded",
                 "unrealized_pnl": round(market_value - cost, 2), "displayed_return": displayed_return,
                 "status": status, "snapshot_at_et": snapshot_at,
                 "source": "Manually transcribed Kalshi position", "notes": notes,
             }
             positions.add_position(record, POSITION_LOG)
-            st.success("Personal position saved. Official course bets are unchanged.")
+            st.success("Kalshi bet saved to the project ledger.")
             st.rerun()
 
 
