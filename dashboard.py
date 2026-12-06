@@ -20,7 +20,7 @@ st.set_page_config(page_title="Forecasting the Future · NYC", page_icon="🌡�
 ROOT = Path(__file__).resolve().parent
 PROCESSED = Path(PROCESSED_DATA_DIR)
 PRIVATE = Path(BETS_DIR)
-POSITION_LOG = PRIVATE / "kalshi_positions.csv"
+POSITION_LOG = ROOT / "bets" / "kalshi_positions.csv"
 SECTIONS = ("Daily Overview", "Temperature Probabilities", "Kalshi Market Comparison",
             "Betting Recommendations", "Course Submission Tracker", "Bet Tracker", "Model Performance")
 TEAL, NAVY, GOLD = "#147268", "#183440", "#a86420"
