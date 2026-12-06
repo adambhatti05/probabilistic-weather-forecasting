@@ -248,7 +248,7 @@ def test_dashboard_sections_with_data(snapshot, tmp_path, monkeypatch):
             button = next(b for b in app.button if b.label == "Generate manual email draft")
             button.click().run()
             assert "Our probability" in app.text_area[0].value
-    app.radio[0].set_value("Bet Tracker").run()
+    app.radio[0].set_value("Course Submission Tracker").run()
     assert app.metric[0].value == "0 / 5" and not app.checkbox[0].value
     assert not (tmp_path / "bets/bet_log.csv").exists()
 
@@ -266,3 +266,14 @@ def test_replay_uses_archive_decision_and_never_opens_official_draft(snapshot, m
     with pytest.raises(ValueError, match="live opportunity"):
         data.save_draft(archive, Strategy(), "", tmp_path)
     assert not (tmp_path / "last_proposal.json").exists()
+
+
+def test_bet_ledger_view_is_separate_from_course_submission_tracker(snapshot, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(data, "load_snapshot", lambda *args: snapshot)
+    app = AppTest.from_file(APP, default_timeout=20).run()
+    app.radio[0].set_value("Bet Tracker").run()
+    assert not app.exception and not app.error
+    assert "Kalshi bet ledger" in [x.value for x in app.subheader]
+    assert "Actual cost" in [x.label for x in app.metric]
+    assert not (tmp_path / "bets/bet_log.csv").exists()

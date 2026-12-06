@@ -59,7 +59,7 @@ With the virtual environment active and requirements installed, launch from the 
 streamlit run dashboard.py
 ```
 
-Open `http://127.0.0.1:8501`. The six sections cover the daily forecast, bin probabilities, market quotes, recommendations, the private official log and historical model performance. Click **Load forecast**: the nearest event that is open for trading on Kalshi is selected automatically (switch that off to pick any date, or use **Historical replay**). Market Comparison shows model, market and blended probabilities for YES and NO next to the prices a buyer pays; Betting Recommendations shows one recommended contract with its ticker and Kalshi link, or **NO BET** with the reason. On Windows: `py -m venv .venv`, `.venv\Scripts\Activate.ps1`, `pip install -r requirements.txt`, `python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi`, `streamlit run dashboard.py`. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
+Open `http://127.0.0.1:8501`. The seven sections cover the daily forecast, bin probabilities, market quotes, recommendations, the course submission tracker, the public Kalshi bet ledger and historical model performance. Click **Load forecast**: the nearest event that is open for trading on Kalshi is selected automatically (switch that off to pick any date, or use **Historical replay**). Market Comparison shows model, market and blended probabilities for YES and NO next to the prices a buyer pays; Betting Recommendations shows one recommended contract with its ticker and Kalshi link, or **NO BET** with the reason. On Windows: `py -m venv .venv`, `.venv\Scripts\Activate.ps1`, `pip install -r requirements.txt`, `python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi`, `streamlit run dashboard.py`. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
 
 ### Reproduce every number and figure
 
@@ -177,7 +177,7 @@ The same days scored against the Kalshi bid/ask that was on screen at fixed deci
 - Avoid look-ahead bias: historical forecasts must reflect information available at the simulated prediction time.
 - Compare chronological out-of-sample forecasts; report calibration and proper scoring rules.
 - Account for bid/ask spread, liquidity, fees, and slippage in market analysis.
-- Never commit credentials, `.env`, personal information, or private bet decisions. This public repository contains code and general methodology only.
+- Never commit credentials, `.env`, personal information, or private submission emails/screenshots. The project-wide Kalshi position ledger in `bets/kalshi_positions.csv` is intentionally public and records the team’s executed project positions; the official email-submission log and generated drafts remain local.
 - This project does not place trades, connect to funded accounts or send email. `daily_bet` writes a draft; a person sends it.
 
 ## Contributors
