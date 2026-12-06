@@ -11,7 +11,7 @@ import streamlit as st
 from matplotlib.figure import Figure
 from matplotlib.ticker import PercentFormatter
 
-from src import betting, daily_bet as db, dashboard_data as data, data_sources as ds
+from src import betting, daily_bet as db, dashboard_data as data, data_sources as ds, position_tracker as positions
 from src.config import (BETS_DIR, COURSE_BETS, COURSE_MAX_STAKE, COURSE_TIMEZONE, FINAL_SETTLEMENT,
                         FINAL_SUBMISSION, KALSHI_SERIES_TICKER, PROCESSED_DATA_DIR)
 from src.validate_model import summarise
@@ -614,8 +614,68 @@ def main():
         recommendations(snap, strategy, strategy_source)
     elif section == SECTIONS[4]:
         tracker(strategy)
+    elif section == SECTIONS[5]:
+        personal_positions()
     else:
         performance()
+
+
+def personal_positions():
+    """Personal Kalshi holdings; deliberately separate from the five course submissions."""
+    frame = positions.load_positions(POSITION_LOG)
+    summary = positions.position_summary(frame)
+    st.subheader("Personal Kalshi positions")
+    st.caption("Manual snapshots from your Kalshi account. These do not count as course submissions and are not sent to Alessandra.")
+    a, b, c, d = st.columns(4)
+    a.metric("Actual cost", f"${summary['cost']:.2f}")
+    b.metric("Market value", f"${summary['market_value']:.2f}")
+    c.metric("Payout if right", f"${summary['payout_if_right']:.2f}")
+    d.metric("Unrealized P&L", f"${summary['unrealized_pnl']:+.2f}")
+    st.caption(f"{summary['positions']} recorded positions · values reflect the last manual snapshot, not live quotes.")
+    if not frame.empty:
+        view = frame[["target_date", "market", "side", "contract", "contracts", "avg_entry_price",
+                      "cost", "payout_if_right", "last_traded_price", "market_value",
+                      "unrealized_pnl", "displayed_return", "status", "snapshot_at_et"]].copy()
+        view = view.rename(columns={"target_date":"Target", "market":"Market", "side":"Side",
+            "contract":"Contract", "contracts":"Contracts", "avg_entry_price":"Avg entry ($)",
+            "cost":"Actual cost ($)", "payout_if_right":"Payout if right ($)",
+            "last_traded_price":"Last traded ($)", "market_value":"Market value ($)",
+            "unrealized_pnl":"Unrealized P&L ($)", "displayed_return":"Displayed return",
+            "status":"Status", "snapshot_at_et":"Snapshot (ET)"})
+        st.dataframe(view, hide_index=True, width="stretch")
+        csv_download(frame, "private-kalshi-positions.csv")
+    else:
+        st.info("No personal positions recorded yet. Add the positions shown in your Kalshi account below.")
+    with st.expander("Add a manual position", expanded=frame.empty):
+        with st.form("add-personal-position"):
+            target = st.date_input("Contract target date", value=pd.Timestamp("2026-12-06").date())
+            market = st.text_input("Market question", value="Highest temperature in New York City")
+            side = st.selectbox("Side", ["NO", "YES"])
+            contract = st.text_input("Contract bracket", value="53° or below")
+            contracts = st.number_input("Contracts", min_value=0.0001, value=0.22, step=0.01, format="%.4f")
+            avg = st.number_input("Average entry price ($)", min_value=0.0001, max_value=0.9999, value=0.4373, step=0.0001, format="%.4f")
+            cost = st.number_input("Actual cost ($)", min_value=0.0, value=0.10, step=0.01, format="%.2f")
+            payout = st.number_input("Payout if right ($)", min_value=0.0, value=0.22, step=0.01, format="%.2f")
+            last = st.number_input("Last traded price ($)", min_value=0.0, max_value=1.0, value=0.41, step=0.01, format="%.2f")
+            market_value = st.number_input("Market value ($)", min_value=0.0, value=0.09, step=0.01, format="%.2f")
+            displayed_return = st.text_input("Displayed return from Kalshi", value="-6%")
+            status = st.selectbox("Position status", ["open", "settled"])
+            snapshot_at = st.text_input("Screenshot date/time (ET)", value="2026-12-06")
+            notes = st.text_input("Notes (optional)")
+            submitted = st.form_submit_button("Save personal position")
+        if submitted:
+            record = {
+                "position_id": f"{target.isoformat()}-{contract}-{side}",
+                "target_date": target.isoformat(), "market": market, "contract": contract,
+                "side": side, "contracts": contracts, "avg_entry_price": avg, "cost": cost,
+                "payout_if_right": payout, "last_traded_price": last, "market_value": market_value,
+                "unrealized_pnl": round(market_value - cost, 2), "displayed_return": displayed_return,
+                "status": status, "snapshot_at_et": snapshot_at,
+                "source": "Manually transcribed Kalshi position", "notes": notes,
+            }
+            positions.add_position(record, POSITION_LOG)
+            st.success("Personal position saved. Official course bets are unchanged.")
+            st.rerun()
 
 
 try:
