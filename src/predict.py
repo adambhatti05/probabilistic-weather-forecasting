@@ -74,13 +74,20 @@ def fetch_live_runs(models=tuple(dict.fromkeys((*MOS_MODELS, "LAV"))), station: 
     return runs
 
 
-def refresh_hourly_obs(stored: pd.DataFrame | None = None, days: int = 3, station: str = ASOS_STATION) -> pd.DataFrame:
-    """Stored hourly readings plus the last few days fetched now."""
+def refresh_hourly_obs(stored: pd.DataFrame | None = None, days: int = 3, station: str = ASOS_STATION,
+                       required: bool = False) -> pd.DataFrame:
+    """Stored hourly readings plus the last few days fetched now.
+
+    ``required`` turns a failed download into an error instead of a note, for
+    callers that must not price a bet on stale readings.
+    """
     stored = load_hourly_obs() if stored is None else stored
     today = pd.Timestamp(datetime.now(timezone.utc).date())
     try:
         recent = ds.fetch_iem_asos(station, today - pd.Timedelta(days=days), today + pd.Timedelta(days=2))
     except Exception as exc:
+        if required:
+            raise RuntimeError(f"Hourly Central Park readings could not be refreshed: {exc}") from exc
         print(f"(hourly readings not refreshed: {exc})")
         return stored
     frames = [frame for frame in (stored, recent) if len(frame)]

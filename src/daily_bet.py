@@ -2,7 +2,7 @@
 
 Typical day (afternoon or evening before the target day)::
 
-    python -m src.build_dataset --skip-ghcn      # refresh observations and forecasts
+    python -m src.build_dataset --expanded --skip-ghcn   # refresh observations and forecasts
     python -m src.daily_bet                      # analyse tomorrow's event, write a draft
     # take the screenshot, check the draft, send the email yourself, then:
     python -m src.daily_bet --record --sent-at "2026-12-08 16:05"
@@ -15,10 +15,12 @@ Rehearsal (no real bet, separate files, works before the betting window)::
 
 What one run does
 -----------------
-1. pulls NBM and GFS guidance and the six-bin Kalshi book. A same-day
-   decision also needs an observed Central Park temperature floor. With
-   ``BET_MODEL=lamp_obs`` in ``.env`` it also pulls LAMP and the hourly
-   readings (build the data with ``--expanded`` first),
+1. pulls NBM, GFS and LAMP guidance, the hourly Central Park readings and
+   the six-bin Kalshi book (default model ``lamp_obs``; build the data with
+   ``--expanded`` first). A same-day decision also needs an observed
+   Central Park temperature floor. ``BET_MODEL=empirical_gfs`` in ``.env``
+   selects the NBM and GFS baseline instead. A missing input stops the run
+   with an error; the routine never switches model by itself,
 2. computes the model's six bin probabilities and blends them with the
    market's (``Strategy.market_weight``),
 3. prices both sides of every bin at the ask, sizes them with fractional
@@ -46,17 +48,18 @@ import pandas as pd
 
 from src import betting
 from src import data_sources as ds
-from src.build_dataset import OPINION_LABELS, HourlyObs, load_hourly_obs, load_observed, load_pairs
+from src.build_dataset import OPINION_LABELS, PRIMARY_MODEL, HourlyObs, load_hourly_obs, load_observed, load_pairs
 from src.config import (ASOS_STATION, BET_EMAIL_TO, BET_MODEL, BETS_DIR, COURSE_BANKROLL, COURSE_BETS,
                         COURSE_MAX_STAKE, COURSE_TIMEZONE, FINAL_SETTLEMENT, FINAL_SUBMISSION,
                         FIRST_SUBMISSION, KALSHI_EVENT_SLUG, KALSHI_SERIES_TICKER, PROCESSED_DATA_DIR, TEAM_NAME)
 from src.kalshi_history import load_quotes
-from src.predict import (basic_forecast_rows, fetch_live_runs, kalshi_event_ticker, latest_forecast_rows, predict_target,
-                         refresh_hourly_obs)
+from src.predict import (basic_forecast_rows, fetch_live_runs, kalshi_event_ticker, latest_forecast_rows, newest_public_run,
+                         predict_target, refresh_hourly_obs)
 from src.probability_model import bin_probabilities
 from src.validate_model import FITTED_SPECS
 
 BET_MODELS = ("empirical_gfs", "lamp_obs")
+REBUILD_COMMAND = "python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi"
 
 BET_LOG_COLUMNS = [
     "bet_no", "mode", "status", "proposed_at_utc", "email_sent_at_et", "event_ticker", "target_date", "market_ticker",
@@ -211,9 +214,29 @@ def live_bet_forecast_rows(pairs: pd.DataFrame, model_name: str) -> pd.DataFrame
     """Refresh the weather inputs used by both betting interfaces."""
     if bet_model(model_name) == "lamp_obs":
         if not set(FITTED_SPECS["lamp_obs"]["covariates"]).issubset(pairs.columns):
-            raise ValueError("LAMP needs expanded history; run python -m src.build_dataset --expanded")
-        return latest_forecast_rows(pairs, fetch_live_runs(), load_observed(), refresh_hourly_obs())
+            raise ValueError(f"lamp_obs needs the expanded history (LAMP and hourly readings); run `{REBUILD_COMMAND}`. "
+                             "The routine does not switch to empirical_gfs by itself")
+        rows = latest_forecast_rows(pairs, fetch_live_runs(), load_observed(), refresh_hourly_obs(required=True))
+        check_expanded_history(pairs, rows, utc_now())
+        return rows
     return basic_forecast_rows(pairs, load_observed())
+
+
+def check_expanded_history(stored: pd.DataFrame, rows: pd.DataFrame, now) -> None:
+    """Refuse a live ``lamp_obs`` decision on a stale local history.
+
+    The live request only returns the newest run of each guidance model. The
+    LAMP run, the previous NBM run and the readings that describe the NBM run
+    a decision uses all come from ``data/processed``. When that folder is
+    older than the run, those inputs would silently count as "no information"
+    and the forecast would be close to ``empirical_gfs`` under the
+    ``lamp_obs`` name. So the stored history must already hold that run.
+    """
+    primary = lambda frame: frame.loc[(frame["model"] == PRIMARY_MODEL) & frame["forecast_f"].notna(), ["runtime_utc"]]  # noqa: E731
+    run = newest_public_run(primary(rows).drop_duplicates(), now)
+    if run is not None and not primary(stored)["runtime_utc"].eq(run["runtime_utc"]).any():
+        raise ValueError(f"lamp_obs inputs are stale: data/processed was built before the NBM run of {run['runtime_utc']:%Y-%m-%d %H}Z "
+                         f"that this decision uses, so its LAMP and thermometer inputs are missing. Run `{REBUILD_COMMAND}` and try again")
 
 
 def analyse_event(pairs: pd.DataFrame, markets: pd.DataFrame, target: pd.Timestamp, strategy: betting.Strategy,
@@ -241,7 +264,7 @@ def rationale(analysis: dict, strategy: betting.Strategy) -> str:
     bet, run, dist = analysis["bet"], analysis["run"], analysis["distribution"]
     win_prob = round(float(bet["win_prob"]), 4)
     yes_prob = win_prob if bet["side"] == "YES" else 1 - win_prob
-    expanded = analysis.get("model_name") == "lamp_obs"
+    expanded = analysis["model_name"] == "lamp_obs"
     opinions = OPINION_LABELS.items() if expanded else [("second_opinion_f", "GFS")]
     others = ", ".join(f"{label} {run['forecast_f'] + run[column]:.0f}F" for column, label in opinions
                        if pd.notna(run.get(column)))
@@ -281,7 +304,7 @@ def proposal_record(analysis: dict, strategy: betting.Strategy, strategy_source:
         "payout_if_win": round(stake / float(bet["price"]), 2), "forced": bool(analysis["forced"]),
         "nbm_run_utc": f"{run['runtime_utc']:%Y-%m-%dT%H:%MZ}", "lead_hours": int(run["lead_hours"]),
         "nbm_forecast_f": float(run["forecast_f"]), "model_mean_f": round(dist.mean, 2), "model_sd_f": round(dist.std, 2),
-        "model": analysis.get("model_name", "empirical_gfs"),
+        "model": bet_model(analysis["model_name"]),
         "rationale": rationale(analysis, strategy), "strategy": strategy_source,
     }
 

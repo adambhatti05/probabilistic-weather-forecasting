@@ -85,7 +85,7 @@ def test_dashboard_matches_betting_command(model_name, weather_and_markets, snap
     monkeypatch.setattr(db, "load_pairs", lambda: pairs)
     monkeypatch.setattr(data, "load_pairs", lambda: pairs)
     monkeypatch.setattr(db, "fetch_live_runs", lambda: [])
-    monkeypatch.setattr(db, "refresh_hourly_obs", lambda: snapshot.readings)
+    monkeypatch.setattr(db, "refresh_hourly_obs", lambda required=False: snapshot.readings)
     monkeypatch.setattr(db, "latest_forecast_rows", lambda history, runs, observed, hourly: history)
     wrong_loader = "basic_forecast_rows" if model_name == "lamp_obs" else "latest_forecast_rows"
     monkeypatch.setattr(db, wrong_loader, lambda *args: pytest.fail("Requested guidance for the wrong model"))

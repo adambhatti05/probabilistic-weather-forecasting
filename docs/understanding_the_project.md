@@ -24,11 +24,11 @@ Kalshi's public market API supplies the six contracts for one event. Each has it
 
 ## From one forecast to six probabilities
 
-1. The production model, `empirical_gfs`, selects the latest eligible NBM run known at the decision. A run must be between two and nine hours old.
-2. It finds comparable past forecasts with similar lead times and seasons. It fits bias, the weight on the GFS disagreement and how uncertainty changes with NBM spread. For example, a forecast that historically runs a degree cold may warrant a higher predicted high.
+1. The model selects the latest eligible NBM run known at the decision. A run must be between two and nine hours old.
+2. It finds comparable past forecasts with similar lead times and seasons. It fits bias, the weight on each extra input and how uncertainty changes with NBM spread. For example, a forecast that historically runs a degree cold may warrant a higher predicted high.
 3. The distribution of past corrected errors gives the model a range of possible highs, with a probability for each integer. On the target day a published observation floor rules out impossible lower temperatures. For the floor, observations must be at least 15 minutes old.
 4. The model sums those integer probabilities into the actual Kalshi ranges. A 44–45°F contract includes both 44 and 45. The six non-overlapping ranges cover every temperature, so the unrounded probabilities must sum to 100%.
-5. The experimental `lamp_obs` adds LAMP, thermometer readings and forecast revisions. It can be compared in historical validation. The dashboard and daily betting command both default to `empirical_gfs`. To opt into `lamp_obs`, build the history with `--expanded`, set `BET_MODEL=lamp_obs` in your private `.env`, and restart Streamlit. Use `--experimental` for the corresponding prediction-log and validation outputs.
+5. The default model, `lamp_obs`, uses the GFS MOS and LAMP disagreement with the NBM, how the NBM forecast changed since its previous run, and the hourly Central Park thermometer readings. The dashboard and the daily betting command both use it, and it needs the history built with `--expanded`. The earlier model, `empirical_gfs` (NBM and GFS only), is kept as the comparison baseline: set `BET_MODEL=empirical_gfs` in your private `.env` and restart Streamlit to select it. If an input of `lamp_obs` is missing or the local history is older than the NBM run in use, the dashboard and the command stop with an error and ask for a rebuild; they do not switch model. Use `--experimental` with the research commands to score both models side by side.
 
 ## Price, expected value and stake
 
@@ -54,8 +54,10 @@ On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. Open `http://
 **Daily Overview.** Build or refresh the training archive with the following command. Select **Live market** and click **Load forecast**. With **Pick the open market automatically** on, the dashboard asks Kalshi which events are open for trading and loads the nearest one that also has a usable forecast: the day the command line would choose (tomorrow once its market has opened at 10:00 Eastern, otherwise today) first, then any other open event. Switch it off to choose any date yourself. The page shows the mean high, central 80% interval, latest available reading and source timestamps. A market outage can leave a usable weather forecast. A same-day forecast needs a valid observation floor.
 
 ```bash
-python -m src.build_dataset --skip-ghcn --skip-kalshi
+python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi
 ```
+
+Run it again before each live session: the default model refuses a live forecast when these files are older than the NBM run it uses.
 
 **Temperature Probabilities.** View the six-bin chart and download its PNG or CSV. If no current analysis exists, the page can display a complete, timestamped snapshot from `prediction_log.csv` for that target date and configured model. A saved forecast with synthetic bin boundaries is labeled explicitly and is for inspection only.
 
