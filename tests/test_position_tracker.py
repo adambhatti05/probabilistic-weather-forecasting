@@ -10,7 +10,7 @@ def record(position_id="p1"):
         "position_id": position_id, "target_date": "2026-12-06",
         "market": "Highest temperature in New York City today?",
         "contract": "53° or below", "side": "NO", "contracts": .22,
-        "avg_entry_price": .4373, "cost": .10, "payout_if_right": .22,
+        "avg_entry_price": .4373, "cost": .10, "scaled_actual_stake": 10, "bankroll_scale": 100, "payout_if_right": .22,
         "last_traded_price": .41, "market_value": .09, "unrealized_pnl": -.01,
         "displayed_return": "-6%", "status": "open", "snapshot_at_et": "2026-12-06",
         "source": "Kalshi positions screenshot", "notes": "",
@@ -39,9 +39,10 @@ def test_reject_duplicate_and_bad_position(tmp_path):
 
 def test_summary_two_screenshot_positions():
     frame = pd.DataFrame([record(), {**record("p2"), "cost": .35, "payout_if_right": .61,
-        "market_value": .34, "unrealized_pnl": -.01}])
+        "market_value": .34, "unrealized_pnl": -.01, "scaled_actual_stake": 35}])
     summary = pt.position_summary(frame)
     assert summary["cost"] == pytest.approx(.45)
+    assert summary["scaled_actual_stake"] == pytest.approx(45)
     assert summary["payout_if_right"] == pytest.approx(.83)
     assert summary["market_value"] == pytest.approx(.43)
     assert summary["unrealized_pnl"] == pytest.approx(-.02)
