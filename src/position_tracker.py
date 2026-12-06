@@ -54,6 +54,17 @@ def save_positions(frame: pd.DataFrame, path: str | Path) -> None:
     tmp.replace(path)
 
 
+def add_position(record: dict, path: str | Path) -> pd.DataFrame:
+    """Append a manually transcribed position without touching the official bet log."""
+    current = load_positions(path)
+    row = {column: record.get(column, "") for column in POSITION_COLUMNS}
+    if not row["position_id"]:
+        row["position_id"] = f"{row['target_date']}-{row['contract']}-{row['side']}".replace(" ", "-")
+    updated = pd.concat([current, pd.DataFrame([row])], ignore_index=True)
+    save_positions(updated, path)
+    return load_positions(path)
+
+
 def position_summary(frame: pd.DataFrame) -> dict:
     """Aggregate actual cash exposure and latest manually marked position values."""
     if frame.empty:
