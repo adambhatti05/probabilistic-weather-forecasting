@@ -4,7 +4,7 @@ An applied forecasting project combining historical weather observations, operat
 
 **Initial research case:** New York City daily maximum temperature.
 
-> **Production** uses the NBM forecast and GFS MOS correction from PR #1, then prices the six NYC contracts with the PR #2 betting rule. The expanded LAMP and hourly-observation model from PR #3 is available with `--experimental`. The dashboard and daily betting command use the basic model unless `BET_MODEL=lamp_obs` is set in the private `.env` (see "Daily recommendation").
+> **Default model: `lamp_obs`.** The dashboard and the daily betting command price the six NYC contracts with the model that reads the NBM, GFS MOS, LAMP and the hourly Central Park readings. The earlier NBM and GFS model, `empirical_gfs`, stays in the code as the comparison baseline and can be selected with `BET_MODEL=empirical_gfs` in the private `.env` (see "Daily recommendation"). `lamp_obs` was chosen because it scored better than `empirical_gfs` on past days at every lead time and every decision time we tested. Kalshi's prices still scored better than either model, so the betting rule blends the model with the market and neither model has shown a profit. The research commands (`validate_model`, `market_backtest`, `reproduce`, `predict`) keep their `--experimental` switch: without it they score the baseline alone, with it they compare both.
 
 ## Research questions
 1. How accurately can historical observations and National Weather Service (NWS) forecasts estimate NYC daily highs?
@@ -59,13 +59,13 @@ With the virtual environment active and requirements installed, launch from the 
 streamlit run dashboard.py
 ```
 
-Open `http://127.0.0.1:8501`. The six sections cover the daily forecast, bin probabilities, market quotes, recommendations, the private official log and historical model performance. Click **Load forecast**: the nearest event that is open for trading on Kalshi is selected automatically (switch that off to pick any date, or use **Historical replay**). Market Comparison shows model, market and blended probabilities for YES and NO next to the prices a buyer pays; Betting Recommendations shows one recommended contract with its ticker and Kalshi link, or **NO BET** with the reason. On Windows: `py -m venv .venv`, `.venv\Scripts\Activate.ps1`, `pip install -r requirements.txt`, `python -m src.build_dataset --skip-ghcn --skip-kalshi`, `streamlit run dashboard.py`. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
+Open `http://127.0.0.1:8501`. The six sections cover the daily forecast, bin probabilities, market quotes, recommendations, the private official log and historical model performance. Click **Load forecast**: the nearest event that is open for trading on Kalshi is selected automatically (switch that off to pick any date, or use **Historical replay**). Market Comparison shows model, market and blended probabilities for YES and NO next to the prices a buyer pays; Betting Recommendations shows one recommended contract with its ticker and Kalshi link, or **NO BET** with the reason. On Windows: `py -m venv .venv`, `.venv\Scripts\Activate.ps1`, `pip install -r requirements.txt`, `python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi`, `streamlit run dashboard.py`. Setup, data sources, score definitions, and the manual draft and recording steps are in the [project guide](docs/understanding_the_project.md).
 
 ### Reproduce every number and figure
 
 ```bash
-python -m src.reproduce                    # production model and baselines, writes reports/RESULTS.md
-python -m src.reproduce --experimental --report-dir reports/expanded  # full model comparison
+python -m src.reproduce                    # baseline model (empirical_gfs) and benchmarks, writes reports/RESULTS.md
+python -m src.reproduce --experimental --report-dir reports/expanded  # default model (lamp_obs) against the baseline and the market
 python -m src.reproduce --offline          # reuse downloaded data, no network
 python -m src.reproduce --end 2026-11-30   # freeze the sample at a date
 ```
@@ -73,30 +73,30 @@ python -m src.reproduce --end 2026-11-30   # freeze the sample at a date
 A first run takes about an hour, nearly all of it rate-limited downloads (cached afterwards). The steps can also be run one at a time:
 
 ```bash
-python -m src.build_dataset     # observations, forecast archives, live Kalshi markets (~25 min first time)
+python -m src.build_dataset --expanded   # observations, forecast archives (NBM, GFS, LAMP), hourly readings, live Kalshi markets (~30 min first time)
 python -m src.kalshi_history    # hourly Kalshi quotes of past events (~45 min first time)
-python -m src.validate_model    # model vs outcomes (~10 min)
-python -m src.market_backtest   # model vs market, betting rule, five-bet game (~4 min)
-python -m src.predict           # probabilities for today's and tomorrow's Kalshi bins
+python -m src.validate_model --experimental    # models vs outcomes (~10 min)
+python -m src.market_backtest --experimental   # model vs market, betting rule, five-bet game (~4 min)
+python -m src.predict --experimental           # probabilities for today's and tomorrow's Kalshi bins
 ```
 
-`build_dataset` caches every finished month under `data/raw/`, so re-running it only fetches what is new. Run it once a day before `predict` or `daily_bet`, because yesterday's verified high becomes training data.
+`build_dataset` caches every finished month under `data/raw/`, so re-running it only fetches what is new. Run it before every `daily_bet` run and before loading a live forecast in the dashboard. Yesterday's verified high becomes training data, and `lamp_obs` takes the LAMP run, the previous NBM run and the thermometer readings behind today's decision from these files. If they are older than the NBM run a live decision uses, `daily_bet` and the dashboard stop with a message that asks for a rebuild instead of pricing the bet without those inputs.
 
 ### Daily recommendation and manual submission
 
 Use one shared private log for the team. From the repository root, with the virtual environment active, run the following on a machine that can reach `mesonet.agron.iastate.edu` and `api.elections.kalshi.com`.
 
 ```bash
-python -m src.build_dataset --skip-ghcn --skip-kalshi
+python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi
 python -m src.daily_bet --rehearsal
 python -m src.daily_bet
 ```
 
-The first command downloads the climate reports and NBM/GFS archive. The daily command fetches current guidance and the book separately. Both rehearsal and official mode can return **no bet**. For an explicit event use `--date YYYY-MM-DD`. For a same-day event the command needs a Central Park observation. It can use a verified whole-degree floor supplied with `--observed-max-so-far`. A future day's distribution cannot use today's floor.
+The first command downloads the climate reports, the NBM, GFS and LAMP archives and the hourly Central Park readings. The daily command fetches current guidance and the book separately. Both rehearsal and official mode can return **no bet**. For an explicit event use `--date YYYY-MM-DD`. For a same-day event the command needs a Central Park observation. It can use a verified whole-degree floor supplied with `--observed-max-so-far`. A future day's distribution cannot use today's floor.
 
 Read the six bin probabilities and the ranked YES and NO candidates. The sent probability is the blended probability **of the selected side winning**. Expected profit for a virtual stake of $s at price $p with win probability $q is `s * (q / p - 1)`. The strategy uses fractional Kelly and the course cap. Example parameters are in `strategy.example.json`. To change the market weight or thresholds, copy it to the ignored `strategy.local.json`. Set `TEAM_NAME`, `BET_EMAIL_TO` and the NWS contact in your private `.env`.
 
-**Which model prices the bet.** `BET_MODEL` in `.env` selects it: `empirical_gfs` (default, NBM and GFS MOS) or `lamp_obs` (adds LAMP and the hourly Central Park readings). The expanded model needs the expanded data set, so build with `python -m src.build_dataset --expanded --skip-ghcn --skip-kalshi` instead of the first command above. The dashboard sidebar and the daily command show the configured model. Both save it in each proposal and bet record. Restart Streamlit after changing the setting. A team should agree on one setting and keep it for all five submissions.
+**Which model prices the bet.** The default is `lamp_obs` (NBM, GFS MOS, LAMP and the hourly Central Park readings). It needs the expanded data set, which is why the first command above has `--expanded`. `BET_MODEL=empirical_gfs` in `.env` selects the NBM and GFS baseline instead; an existing `.env` that still says `BET_MODEL=empirical_gfs` overrides the default, so check it. The dashboard sidebar and the first line of the daily command show the configured model, and both save it in each proposal and bet record. If an input of `lamp_obs` is missing (no expanded history, a history older than the NBM run in use, or hourly readings that cannot be refreshed), both stop with an error that names the missing input. Neither switches to `empirical_gfs` by itself. Restart Streamlit after changing the setting. A team should agree on one setting and keep it for all five submissions.
 
 The official command writes a proposal and email draft under `bets/`. Check the exact ticker, contract rules and entry price against the screen. Attach the screenshot, including the quote and time. Refresh the draft if the price changed or the quote is over five minutes old. After **manually sending** it, record the actual email time, including seconds, before generating another recommendation.
 
@@ -138,9 +138,9 @@ For one model run, the point forecast of the calendar-day high is the larger of 
 observed - forecast = bias + sum_k c_k * x_k + sigma(spread) * Z
 ```
 
-* Production fits the bias, the GFS-minus-NBM coefficient and spread-dependent uncertainty together by maximum likelihood.
-* The experimental covariates `x_k` are what else was known when the forecast was issued: how far GFS MOS and LAMP sit from the NBM, how the NBM changed since its previous run, how far the previous run is from the thermometer right now, and how yesterday's forecast verified.
-* In the experimental model, the `c_k` come from a ridge regression; `bias` and `sigma` are then fitted by maximum likelihood. Everything is fitted separately for each lead time, on past days from the same season (within 45 days of the target's day of year, last 5 years), using only days already verified when the forecast was issued.
+* The baseline `empirical_gfs` fits the bias, the GFS-minus-NBM coefficient and spread-dependent uncertainty together by maximum likelihood.
+* In the default `lamp_obs`, the covariates `x_k` are what else was known when the forecast was issued: how far GFS MOS and LAMP sit from the NBM, how the NBM changed since its previous run, how far the previous run is from the thermometer right now, and how yesterday's forecast verified.
+* In `lamp_obs`, the `c_k` come from a ridge regression; `bias` and `sigma` are then fitted by maximum likelihood. Everything is fitted separately for each lead time, on past days from the same season (within 45 days of the target's day of year, last 5 years), using only days already verified when the forecast was issued.
 * `sigma` grows with the NBM ensemble spread, so the distribution is wider on days the models disagree.
 * `Z` is taken from the kernel-smoothed empirical distribution of past standardised errors (Normal and Student-t are available for comparison).
 * On the target day itself, temperatures below the high already measured are ruled out.
@@ -154,10 +154,10 @@ Validation on 390 cold-season days (Nov-Feb, 2023-11-01 to 2026-11-30), scored o
 | --- | --- | --- | --- | --- |
 | Climatology (no forecast) | 6.96 | 0.204 | 6.95 | 0.203 |
 | Raw NBM, Normal, sigma = 3 F (old placeholder) | 2.00 | 0.131 | 2.63 | 0.142 |
-| Fitted model, NBM and GFS only (`empirical_gfs`, production) | 1.68 | 0.119 | 1.71 | 0.120 |
-| Fitted model with LAMP and observations (`lamp_obs`, experimental) | **1.61** | **0.117** | **1.26** | **0.100** |
+| Fitted model, NBM and GFS only (`empirical_gfs`, baseline) | 1.68 | 0.119 | 1.71 | 0.120 |
+| Fitted model with LAMP and observations (`lamp_obs`, default) | **1.61** | **0.117** | **1.26** | **0.100** |
 
-Lower is better in every column.
+Lower is better in every column. `lamp_obs` has the lower MAE and Bin Brier at all five leads tested (36, 30, 24, 18 and 12 h; full table in [docs/methodology.md](docs/methodology.md)), which is why it is the default. Its calibration has a known weak spot: probabilities it puts above one half came true less often than stated.
 
 ## Model versus market
 The same days scored against the Kalshi bid/ask that was on screen at fixed decision times (events where every bin had a spread of at most 10 cents; Brier per bin):
@@ -170,7 +170,7 @@ The same days scored against the Kalshi bid/ask that was on screen at fixed deci
 | Event day, 04:00 | 147 | 0.109 | 0.104 | **0.093** | 0.094 |
 | Event day, 10:00 | 199 | 0.107 | 0.094 | **0.085** | **0.085** |
 
-"Earlier model" is `empirical_gfs`, "Model" is `lamp_obs`. Adding LAMP and the thermometer readings closes between three tenths (16:00 the day before) and six tenths (event-day morning) of the gap to the market, and `lamp_obs` scores better than `empirical_gfs` at every decision time (at 16:00 the day before: -0.003, 95% interval -0.006 to -0.001). But **the market is still better than either model at every decision time** (at 16:00 the day before, `lamp_obs` minus market: +0.008, 95% interval +0.002 to +0.013), and a blend of the two is within noise of the market at every time. The betting rule therefore leans on the market price and bets small. See [docs/methodology.md](docs/methodology.md) for all leads, calibration, the betting rule and known limitations.
+"Earlier model" is `empirical_gfs`, "Model" is `lamp_obs`. Adding LAMP and the thermometer readings closes between three tenths (16:00 the day before) and six tenths (event-day morning) of the gap to the market, and `lamp_obs` scores better than `empirical_gfs` at every decision time (at 16:00 the day before: -0.003, 95% interval -0.006 to -0.001). But **the market is still better than either model at every decision time** (at 16:00 the day before, `lamp_obs` minus market: +0.008, 95% interval +0.002 to +0.013), and a blend of the two is within noise of the market at every time. The betting rule therefore blends the model with the market price (`q = (1 - w) * model + w * market`, with the market weight `w` in the private strategy file) and bets small. None of this shows that the rule is profitable: the back-test profit is not statistically distinguishable from zero. See [docs/methodology.md](docs/methodology.md) for all leads, calibration, the betting rule and known limitations.
 
 ## Integrity and reproducibility
 - Preserve retrieval timestamps, units, timezones, station identifiers, and contract URLs.
