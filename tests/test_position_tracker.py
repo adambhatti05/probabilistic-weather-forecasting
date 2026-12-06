@@ -1,4 +1,6 @@
 """Tests for the separate manual Kalshi position ledger."""
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -12,7 +14,7 @@ def record(position_id="p1"):
         "contract": "53° or below", "side": "NO", "contracts": .22,
         "avg_entry_price": .4373, "cost": .10, "scaled_actual_stake": 10, "bankroll_scale": 100, "payout_if_right": .22,
         "last_traded_price": .41, "market_value": .09, "unrealized_pnl": -.01,
-        "displayed_return": "-6%", "status": "open", "snapshot_at_et": "2026-12-06",
+        "displayed_return": "-6%", "status": "open", "position_snapshot_at_et": "2026-12-06",
         "source": "Kalshi positions screenshot", "notes": "",
     }
 
@@ -46,3 +48,14 @@ def test_summary_two_screenshot_positions():
     assert summary["payout_if_right"] == pytest.approx(.83)
     assert summary["market_value"] == pytest.approx(.43)
     assert summary["unrealized_pnl"] == pytest.approx(-.02)
+
+
+def test_repository_ledger_contains_the_two_initial_positions():
+    path = Path(__file__).resolve().parents[1] / "bets" / "kalshi_positions.csv"
+    frame = pt.load_positions(path)
+    assert len(frame) == 2
+    assert frame["cost"].sum() == pytest.approx(.45)
+    assert frame["scaled_actual_stake"].sum() == pytest.approx(45)
+    second = frame.loc[frame["target_date"] == "2026-12-07"].iloc[0]
+    assert second["model_name"] == "lamp_obs"
+    assert second["blended_no_probability"] == pytest.approx(.613)
