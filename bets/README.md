@@ -28,6 +28,7 @@ The actual Kalshi account is tracked at its real dollar amounts. For project com
 ## Initial entries
 
 1. **December 6, 2026 — NO, 53°F or below.** Actual cost $0.10; 0.22 contracts; average entry 43.73¢; payout if correct $0.22. The model snapshot is unavailable in the retained record.
-2. **December 7, 2026 — NO, 66°F to 67°F.** Actual cost $0.35; 0.61 contracts; average entry 56.74¢; payout if correct $0.61. The preserved `lamp_obs` dashboard snapshot showed model YES 31.4%, market YES 46.0%, blended NO 61.3%, executable NO price 55¢, +6.3 percentage-point edge, +$0.115 expected value per $1, and a $35 scaled suggested stake.
+2. **December 7, 2026 — NO, 66°F to 67°F.** Actual cost $0.35; 0.61 contracts; average entry 56.74¢; payout if correct $0.61. The preserved `lamp_obs` dashboard snapshot showed model YES 31.4%, market YES 46.0%, blended NO 61.3%, executable NO price 55¢, +6.3 percentage-point edge, +$0.115 expected value per $1, and a $35 scaled suggested stake. This position remains open.
+3. **December 8, 2026 — NO, 49°F to 50°F.** User-reported actual cost $0.10; $10.00 scaled stake. The dashboard snapshot at Dec. 7, 2026 14:05:43 EST showed model YES 19.2%, market YES 64.9%, blended NO 58.0%, executable NO quote 35¢, +23.0 percentage-point edge, +$0.657 expected value per $1, and an $88 scaled suggested stake. The 35¢ quote is used provisionally as the entry price; contract count and payout must be reconciled against the Kalshi fill receipt.
 
-The position screenshot showed a combined actual cost of $0.45, market value of $0.43, and unrealized mark-to-market P&L of -$0.02 at that snapshot. These are open-position marks, not settled results.
+**Settlement update:** Bet 1 (December 6 — NO, 53°F or below) did not hit and is recorded as a settled loss: actual P&L -$0.10, or -$10.00 at the 100× reporting scale. Bet 2 and Bet 3 remain open. The Dec. 6 position screenshot's earlier mark is historical and is not a settled result.
