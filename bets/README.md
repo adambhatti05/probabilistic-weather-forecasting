@@ -25,10 +25,28 @@ The actual Kalshi account is tracked at its real dollar amounts. For project com
 - Blank forecast fields mean the forecast snapshot was not preserved in the available source material. They are not zero and must not be reconstructed from later forecasts.
 - `course_project_bet=TRUE` identifies positions included in the project dataset. `course_email_status` is tracked separately from whether the position exists in this ledger.
 
-## Initial entries
+## Position history (updated December 8, 2026)
 
-1. **December 6, 2026 — NO, 53°F or below.** Actual cost $0.10; 0.22 contracts; average entry 43.73¢; payout if correct $0.22. The model snapshot is unavailable in the retained record.
-2. **December 7, 2026 — NO, 66°F to 67°F.** Actual cost $0.35; 0.61 contracts; average entry 56.74¢; payout if correct $0.61. The preserved `lamp_obs` dashboard snapshot showed model YES 31.4%, market YES 46.0%, blended NO 61.3%, executable NO price 55¢, +6.3 percentage-point edge, +$0.115 expected value per $1, and a $35 scaled suggested stake. This position remains open.
-3. **December 8, 2026 — NO, 49°F to 50°F.** User-reported actual cost $0.10; $10.00 scaled stake. The dashboard snapshot at Dec. 7, 2026 14:05:43 EST showed model YES 19.2%, market YES 64.9%, blended NO 58.0%, executable NO quote 35¢, +23.0 percentage-point edge, +$0.657 expected value per $1, and an $88 scaled suggested stake. The 35¢ quote is used provisionally as the entry price; contract count and payout must be reconciled against the Kalshi fill receipt.
+| Target date | Side / bracket | Actual cost | Scaled stake | Status | Displayed payout if right |
+| --- | --- | ---: | ---: | --- | ---: |
+| Dec 6 | NO / 53°F or below | $0.10 | $10 | Settled loss | $0.22 (historical) |
+| Dec 7 | NO / 66–67°F | $0.35 | $35 | Settled loss | $0.61 (historical) |
+| Dec 8 | NO / 49–50°F | $0.10 | $10 | Open | $0.27 |
+| Dec 9 | NO / 52–53°F | $1.00 | $100 | Open | $1.86 |
 
-**Settlement update:** Bet 1 (December 6 — NO, 53°F or below) did not hit and is recorded as a settled loss: actual P&L -$0.10, or -$10.00 at the 100× reporting scale. Bet 2 and Bet 3 remain open. The Dec. 6 position screenshot's earlier mark is historical and is not a settled result.
+The Dec 8 closed-position screenshot shows $0.00 payouts for both Dec 6 and Dec 7. Total realized loss: $0.45 actual / $45 scaled. Total historical cost: $1.55 actual / $155 scaled; open-position cost: $1.10 actual / $110 scaled. Two settled losses and two open positions.
+
+## Preserved decision snapshots
+
+- **Dec 6:** Original forecast snapshot unavailable. Earlier screenshot showed 0.22 contracts and average entry 43.73¢.
+- **Dec 7:** lamp_obs; model YES 31.4%, market YES 46.0%, blended NO 61.3%, executable NO quote $0.55, edge +6.3 pp, EV +$0.115 per dollar, suggested scaled stake $35. Earlier screenshot showed 0.61 contracts and average entry 56.74¢.
+- **Dec 8:** lamp_obs; Dec 7 14:05:43 EST; model YES 19.2%, market YES 64.9%, blended NO 58.0%, executable NO quote $0.35, edge +23.0 pp, EV +$0.657 per dollar, suggested scaled stake $88. Executed cost $0.10, confirmed displayed payout $0.27 if correct.
+- **Dec 9:** lamp_obs; Dec 8 13:28:09 EST; model YES 17.1%, market YES 47.5%, blended NO 67.7%, executable NO quote $0.52, edge +15.7 pp, EV +$0.302 per dollar, suggested scaled stake $81. All 8 safety checks passed at the decision snapshot. Executed cost $1.00, confirmed displayed payout $1.86 if correct ($186 scaled, $86 scaled net profit if correct).
+
+## Screenshot reconciliation and limitations
+
+At Dec 8 13:29 EST, the portfolio screenshot displays $0.99 total open-position value and NO chances of 9% (Dec 8) and 52% (Dec 9). The earlier 13:28 screenshot showed the Dec 8 position alone valued at $0.02. Individual marks at 13:29 are approximate ($0.02 and $0.97), consistent with the rounded total. These are not settlement outcomes.
+
+For Dec 8 and Dec 9, exact execution quantities, average fill prices and fees are not available from the portfolio screenshots. To retain numeric compatibility with the tracker, contracts are approximated using the rounded displayed payout and the avg_entry_price field contains implied all-in cost divided by displayed payout, not a verified fill price. The last_traded_price field uses the displayed NO chance as a mark proxy. Original decision-time executable quotes remain documented separately in the notes and decision snapshots. Replace estimates when detailed fill receipts are available. The displayed return fields are blank for the open positions because no individual return percentages were shown.
+
+Course email confirmation and official eligibility remain separate from this ledger; do not count the four positions as four confirmed official course submissions.
