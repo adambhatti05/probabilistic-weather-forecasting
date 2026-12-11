@@ -626,29 +626,39 @@ def bet_ledger():
     frame = positions.load_positions(POSITION_LOG)
     summary = positions.position_summary(frame)
     st.subheader("Kalshi bet ledger")
-    st.caption("Actual Kalshi positions used in the ORCA project dataset. Stakes are also shown at the project's 100x reference-bankroll scale. Course email submissions are tracked separately under Course Submission Tracker.")
-    a, b, c, d = st.columns(4)
-    a.metric("Actual cost", f"${summary['cost']:.2f}")
-    b.metric("Market value", f"${summary['market_value']:.2f}")
-    c.metric("Payout if right", f"${summary['payout_if_right']:.2f}")
-    d.metric("Unrealized P&L", f"${summary['unrealized_pnl']:+.2f}")
-    st.caption(f"{summary['positions']} recorded positions · ${summary['scaled_actual_stake']:.2f} total at the 100x reference scale · values reflect the last recorded snapshot, not live quotes.")
+    st.caption("Actual Kalshi positions used in the ORCA project dataset. Settled cashflows and open-position marks are reported separately. Course email submissions are tracked separately under Course Submission Tracker.")
+    a, b, c, d, e, f = st.columns(6)
+    a.metric("Total actual cost", f"${summary['cost']:.2f}")
+    b.metric("Settled payouts", f"${summary['actual_payout']:.2f}")
+    c.metric("Realized P&L", f"${summary['realized_pnl']:+.2f}")
+    d.metric("Open market value", f"${summary['market_value']:.2f}")
+    e.metric("Unrealized P&L", f"${summary['unrealized_pnl']:+.2f}")
+    f.metric("Total P&L", f"${summary['total_pnl']:+.2f}")
+    st.caption(
+        f"{summary['positions']} recorded positions · {summary['settled_positions']} settled "
+        f"({summary['wins']} wins, {summary['losses']} losses) · {summary['open_positions']} open · "
+        f"{summary['settled_roi']:.1%} realized ROI · "
+        f"${summary['scaled_actual_stake']:.2f} at the 100x reference scale. "
+        "Open values use the last recorded snapshot, not live quotes."
+    )
     if not frame.empty:
         view = frame[["target_date", "market", "side", "contract", "contract_ticker", "contracts", "avg_entry_price",
                       "cost", "scaled_actual_stake", "model_name", "model_yes_probability", "market_yes_probability",
                       "blended_no_probability", "edge_percentage_points", "expected_value_per_dollar",
-                      "recommended_scaled_stake", "payout_if_right", "last_traded_price", "market_value",
-                      "unrealized_pnl", "displayed_return", "status", "position_snapshot_at_et"]].copy()
+                      "recommended_scaled_stake", "payout_if_right", "actual_payout", "realized_pnl",
+                      "last_traded_price", "market_value", "unrealized_pnl", "displayed_return",
+                      "status", "position_snapshot_at_et"]].copy()
         view = view.rename(columns={"target_date":"Target", "market":"Market", "side":"Side",
             "contract":"Contract", "contract_ticker":"Ticker", "contracts":"Contracts", "avg_entry_price":"Avg entry ($)",
             "cost":"Actual cost ($)", "scaled_actual_stake":"Scaled stake ($)", "model_name":"Model",
             "model_yes_probability":"Model YES probability", "market_yes_probability":"Market YES probability",
             "blended_no_probability":"Blended NO probability", "edge_percentage_points":"Edge (pp)",
             "expected_value_per_dollar":"EV per $1", "recommended_scaled_stake":"Recommended scaled stake ($)",
-            "payout_if_right":"Payout if right ($)",
-            "last_traded_price":"Last traded ($)", "market_value":"Market value ($)",
-            "unrealized_pnl":"Unrealized P&L ($)", "displayed_return":"Displayed return",
-            "status":"Status", "position_snapshot_at_et":"Snapshot (ET)"})
+            "payout_if_right":"Payout if right ($)", "actual_payout":"Actual payout ($)",
+            "realized_pnl":"Realized P&L ($)", "last_traded_price":"Last traded ($)",
+            "market_value":"Open market value ($)", "unrealized_pnl":"Unrealized P&L ($)",
+            "displayed_return":"Displayed return", "status":"Status",
+            "position_snapshot_at_et":"Snapshot (ET)"})
         st.dataframe(view, hide_index=True, width="stretch")
         csv_download(frame, "kalshi-position-ledger.csv")
     else:
@@ -663,8 +673,9 @@ def bet_ledger():
             avg = st.number_input("Average entry price ($)", min_value=0.0001, max_value=0.9999, value=0.4373, step=0.0001, format="%.4f")
             cost = st.number_input("Actual cost ($)", min_value=0.0, value=0.10, step=0.01, format="%.2f")
             payout = st.number_input("Payout if right ($)", min_value=0.0, value=0.22, step=0.01, format="%.2f")
+            actual_payout = st.number_input("Actual settlement payout ($; used only if settled)", min_value=0.0, value=0.0, step=0.01, format="%.2f")
             last = st.number_input("Last traded price ($)", min_value=0.0, max_value=1.0, value=0.41, step=0.01, format="%.2f")
-            market_value = st.number_input("Market value ($)", min_value=0.0, value=0.09, step=0.01, format="%.2f")
+            market_value = st.number_input("Open market value ($)", min_value=0.0, value=0.09, step=0.01, format="%.2f")
             displayed_return = st.text_input("Displayed return from Kalshi", value="-6%")
             status = st.selectbox("Position status", ["open", "settled"])
             position_snapshot_at = st.text_input("Position screenshot date/time (ET)", value="2026-12-06")
@@ -681,11 +692,15 @@ def bet_ledger():
             ticker = st.text_input("Kalshi contract ticker (if known)")
             submitted = st.form_submit_button("Save executed bet")
         if submitted:
+            is_settled = status == "settled"
             record = {
                 "position_id": f"{target.isoformat()}-{contract}-{side}",
                 "target_date": target.isoformat(), "market": market, "contract": contract,
                 "side": side, "contracts": contracts, "avg_entry_price": avg, "cost": cost,
-                "payout_if_right": payout, "last_traded_price": last, "market_value": market_value,
+                "payout_if_right": payout, "actual_payout": actual_payout if is_settled else None,
+                "realized_pnl": round(actual_payout - cost, 2) if is_settled else None,
+                "last_traded_price": last if not is_settled else None,
+                "market_value": market_value if not is_settled else 0.0,
                 "scaled_actual_stake": round(cost * 100, 2), "bankroll_scale": 100,
                 "model_name": model_name.strip(),
                 "model_yes_probability": float(model_yes) / 100 if model_yes.strip() else None,
@@ -698,8 +713,8 @@ def bet_ledger():
                 "contract_ticker": ticker.strip(), "course_project_bet": True,
                 "model_snapshot_at_et": model_snapshot_at.strip(), "position_snapshot_at_et": position_snapshot_at,
                 "course_email_status": "not_recorded",
-                "unrealized_pnl": round(market_value - cost, 2), "displayed_return": displayed_return,
-                "status": status,
+                "unrealized_pnl": round(market_value - cost, 2) if not is_settled else 0.0,
+                "displayed_return": displayed_return, "status": status,
                 "source": "Manually transcribed Kalshi position", "notes": notes,
             }
             positions.add_position(record, POSITION_LOG)
