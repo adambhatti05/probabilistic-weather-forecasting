@@ -53,4 +53,4 @@ At Dec 8 13:29 EST, the portfolio screenshot displays $0.99 total open-position 
 
 For Dec 8 and Dec 9, exact execution quantities, average fill prices and fees are not available from the portfolio screenshots. To retain numeric compatibility with the tracker, contracts are approximated using the rounded displayed payout and the avg_entry_price field contains implied all-in cost divided by displayed payout, not a verified fill price. The last_traded_price field uses the displayed NO chance as a mark proxy. Original decision-time executable quotes remain documented separately in the notes and decision snapshots. Replace estimates when detailed fill receipts are available. The displayed return fields are blank for the open positions because no individual return percentages were shown.
 
-Course email confirmation and official eligibility remain separate from this ledger; do not count the four positions as four confirmed official course submissions.
+Course email confirmation and official eligibility remain separate from this ledger; do not count the six positions as six confirmed official course submissions.
