@@ -25,16 +25,20 @@ The actual Kalshi account is tracked at its real dollar amounts. For project com
 - Blank forecast fields mean the forecast snapshot was not preserved in the available source material. They are not zero and must not be reconstructed from later forecasts.
 - `course_project_bet=TRUE` identifies positions included in the project dataset. `course_email_status` is tracked separately from whether the position exists in this ledger.
 
-## Position history (updated December 8, 2026)
+## Position history (updated December 12, 2026)
 
-| Target date | Side / bracket | Actual cost | Scaled stake | Status | Displayed payout if right |
-| --- | --- | ---: | ---: | --- | ---: |
-| Dec 6 | NO / 53°F or below | $0.10 | $10 | Settled loss | $0.22 (historical) |
-| Dec 7 | NO / 66–67°F | $0.35 | $35 | Settled loss | $0.61 (historical) |
-| Dec 8 | NO / 49–50°F | $0.10 | $10 | Open | $0.27 |
-| Dec 9 | NO / 52–53°F | $1.00 | $100 | Open | $1.86 |
+| Target date | Side / bracket | Actual cost | Scaled stake | Settlement payout | Actual P&L | Status |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Dec 6 | NO / 53°F or below | $0.10 | $10 | $0.00 | -$0.10 | Settled loss |
+| Dec 7 | NO / 66–67°F | $0.35 | $35 | $0.00 | -$0.35 | Settled loss |
+| Dec 8 | NO / 49–50°F | $0.10 | $10 | $0.00 | -$0.10 | Settled loss |
+| Dec 9 | NO / 52–53°F | $1.00 | $100 | $1.86 | +$0.86 | Settled win |
+| Dec 10 | NO / 51–52°F | $0.36 | $36 | $0.73 | +$0.37 | Settled win |
+| Dec 11 | NO / 49–50°F | $0.36 | $36 | $0.00 | -$0.36 | Settled loss |
 
-The Dec 8 closed-position screenshot shows $0.00 payouts for both Dec 6 and Dec 7. Total realized loss: $0.45 actual / $45 scaled. Total historical cost: $1.55 actual / $155 scaled; open-position cost: $1.10 actual / $110 scaled. Two settled losses and two open positions.
+**All six positions are settled:** $2.27 actual cost / $227 scaled stake; $2.59 actual payout / $259 scaled payout; **+$0.32 actual realized P&L / +$32 scaled realized P&L**. Record: 2 wins, 4 losses, 0 open. Realized ROI: 14.1% on actual settled cost. The 100× figures are reporting scale only, not additional money deposited or risked.
+
+The Dec 12 Kalshi history screenshot confirms the Dec 11 settlement: 0.95 NO contracts, $0.36 total cost, $0.00 settlement payout, and -$0.36 (-100%) return. Its earlier Dec 10 portfolio mark (-$0.02 / -4%) was pre-settlement only and is not the final result.
 
 ## Preserved decision snapshots
 
