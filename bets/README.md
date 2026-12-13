@@ -14,6 +14,7 @@ The actual Kalshi account is tracked at its real dollar amounts. For project com
 ## Files
 
 - `kalshi_positions.csv`: one row per executed position, including entry/mark data and any forecast context preserved at the time.
+- `no_bet_decisions.csv`: one row per market date on which the dashboard returned a valid-market NO BET recommendation; these are decision records, not positions.
 - Future entries should be appended, not overwritten. Update the current market mark and settlement fields as the position evolves, preserving historical entry and forecast values.
 
 ## Data conventions
@@ -24,6 +25,18 @@ The actual Kalshi account is tracked at its real dollar amounts. For project com
 - `position_snapshot_at_et` is the time/date of the Kalshi position screenshot.
 - Blank forecast fields mean the forecast snapshot was not preserved in the available source material. They are not zero and must not be reconstructed from later forecasts.
 - `course_project_bet=TRUE` identifies positions included in the project dataset. `course_email_status` is tracked separately from whether the position exists in this ledger.
+
+## No-bet decision log
+
+This separate log records valid-market decisions where no side passed the strategy filters. **These are not executed positions and do not count as official course bet submissions.** Keep them separate from `kalshi_positions.csv`.
+
+| Target date | Event | Model | Recommendation | Reason |
+| --- | --- | --- | --- | --- |
+| Dec 12 | KXHIGHNY-26DEC12 | lamp_obs | NO BET | Market open and forecast valid; no side passed strategy filters. |
+| Dec 13 | KXHIGHNY-26DEC13 | lamp_obs | NO BET | Market open and forecast valid; no side passed strategy filters. |
+| Dec 14 | KXHIGHNY-26DEC14 | lamp_obs | NO BET | Market open and forecast valid; no side passed strategy filters. |
+
+The machine-readable record is `no_bet_decisions.csv`. Update it for future NO BET decisions without adding them to the executed-position ledger or changing official-submission counts.
 
 ## Position history (updated December 12, 2026)
 
