@@ -1,0 +1,4 @@
+target_date,event_ticker,model,recommendation,reason,notes
+2026-12-12,KXHIGHNY-26DEC12,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Previously confirmed dashboard recommendation."
+2026-12-13,KXHIGHNY-26DEC13,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Dashboard showed no qualifying side."
+2026-12-14,KXHIGHNY-26DEC14,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Confirmed after refresh; not an executed position."
