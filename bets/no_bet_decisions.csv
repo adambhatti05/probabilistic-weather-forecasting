@@ -2,4 +2,4 @@ target_date,event_ticker,model,recommendation,reason,notes
 2026-12-12,KXHIGHNY-26DEC12,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Previously confirmed dashboard recommendation."
 2026-12-13,KXHIGHNY-26DEC13,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Dashboard showed no qualifying side."
 2026-12-14,KXHIGHNY-26DEC14,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Confirmed after refresh; not an executed position."
-2026-12-15,KXHIGHNY-26DEC15,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Decision Dec 14 23:23:13 EST; 6/6 safety checks passed; closest NO 64-65 F win probability 45.0% below 50% minimum; no executed position."
+2026-12-15,KXHIGHNY-26DEC15,lamp_obs,NO BET,"Market open and forecast valid; no side passed strategy filters.","Decision Dec 14 23:23:13 EST; 6/6 safety checks passed; closest NO 64-65 F win probability 45.0% below 50% minimum; subsequently executed manually (2 NO contracts, $0.59 all-in); see position ledger."
