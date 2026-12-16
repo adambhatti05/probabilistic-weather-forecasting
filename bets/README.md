@@ -36,10 +36,11 @@ This separate log records valid-market decisions where no side passed the strate
 | Dec 13 | KXHIGHNY-26DEC13 | lamp_obs | NO BET | Market open and forecast valid; no side passed strategy filters. |
 | Dec 14 | KXHIGHNY-26DEC14 | lamp_obs | NO BET | Market open and forecast valid; no side passed strategy filters. |
 | Dec 15 | KXHIGHNY-26DEC15 | lamp_obs | NO BET | 45% blended win probability below 50% minimum; subsequently executed as a manual override. |
+| Dec 17 | KXHIGHNY-26DEC17 | lamp_obs | NO BET | Valid market and forecast; closest candidate 47.5% blended win probability below 50% minimum. |
 
 The machine-readable record is `no_bet_decisions.csv`. Update it for future NO BET decisions without adding them to the executed-position ledger or changing official-submission counts.
 
-## Position history (updated December 15, 2026)
+## Position history (updated December 16, 2026)
 
 | Target date | Side / bracket | Actual cost | Scaled stake | Settlement payout | Actual P&L | Status |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -49,10 +50,10 @@ The machine-readable record is `no_bet_decisions.csv`. Update it for future NO B
 | Dec 9 | NO / 52–53°F | $1.00 | $100 | $1.86 | +$0.86 | Settled win |
 | Dec 10 | NO / 51–52°F | $0.36 | $36 | $0.73 | +$0.37 | Settled win |
 | Dec 11 | NO / 49–50°F | $0.36 | $36 | $0.00 | -$0.36 | Settled loss |
-| Dec 15 | NO / 64–65°F | $0.59 | $59 | Pending | Pending | Open — manual override |
+| Dec 15 | NO / 64–65°F | $0.59 | $59 | $0.00 | -$0.59 | Settled loss — manual override |
 | Dec 16 | NO / 57–58°F | $0.58 | $58 | Pending | Pending | Open — qualifying recommendation |
 
-**Six of eight positions are settled:** $2.27 actual cost / $227 scaled stake; $2.59 actual payout / $259 scaled payout; **+$0.32 actual realized P&L / +$32 scaled realized P&L**. Record: 2 wins, 4 losses, 2 open. Total committed cost including the open positions: $3.44 actual / $344 scaled. Realized ROI: 14.1% on actual settled cost. The 100× figures are reporting scale only, not additional money deposited or risked.
+**Seven of eight positions are settled:** $2.86 actual cost / $286 scaled stake; $2.59 actual payout / $259 scaled payout; **-$0.27 actual realized P&L / -$27 scaled realized P&L**. Record: 2 wins, 5 losses, 1 open. Total committed cost including the open position: $3.44 actual / $344 scaled. Realized ROI: -9.4% on actual settled cost. The 100× figures are reporting scale only, not additional money deposited or risked.
 
 The Dec 12 Kalshi history screenshot confirms the Dec 11 settlement: 0.95 NO contracts, $0.36 total cost, $0.00 settlement payout, and -$0.36 (-100%) return. Its earlier Dec 10 portfolio mark (-$0.02 / -4%) was pre-settlement only and is not the final result.
 
@@ -63,16 +64,18 @@ The Dec 12 Kalshi history screenshot confirms the Dec 11 settlement: 0.95 NO con
 - **Dec 8:** lamp_obs; Dec 7 14:05:43 EST; model YES 19.2%, market YES 64.9%, blended NO 58.0%, executable NO quote $0.35, edge +23.0 pp, EV +$0.657 per dollar, suggested scaled stake $88. Executed cost $0.10, confirmed displayed payout $0.27 if correct.
 - **Dec 9:** lamp_obs; Dec 8 13:28:09 EST; model YES 17.1%, market YES 47.5%, blended NO 67.7%, executable NO quote $0.52, edge +15.7 pp, EV +$0.302 per dollar, suggested scaled stake $81. All 8 safety checks passed at the decision snapshot. Executed cost $1.00, confirmed displayed payout $1.86 if correct ($186 scaled, $86 scaled net profit if correct).
 
-- **Dec 15:** lamp_obs; Dec 14 23:23:13 EST; model NO 62.9%, market NO 27.0%, blended NO 45.0%, executable NO quote $0.28, edge +17.0 pp, EV +$0.605 per dollar before fees, quarter-Kelly arithmetic $59 scaled. Dashboard returned NO BET; all 6 safety checks passed. Manual override executed: 2 contracts at $0.28, $0.56 cost plus $0.03 fees, $0.59 all-in, maximum payout $2.00, potential net profit $1.41. Settlement pending.
+- **Dec 15:** lamp_obs; Dec 14 23:23:13 EST; model NO 62.9%, market NO 27.0%, blended NO 45.0%, executable NO quote $0.28, edge +17.0 pp, EV +$0.605 per dollar before fees, quarter-Kelly arithmetic $59 scaled. Dashboard returned NO BET; all 6 safety checks passed. Manual override executed: 2 contracts at $0.28, $0.56 cost plus $0.03 fees, $0.59 all-in, maximum payout $2.00, potential net profit $1.41. Dec 16 history screenshot confirms settlement payout $0.00 and realized loss $0.59.
 
-- **Dec 16:** lamp_obs; Dec 15 13:37:27 EST; model YES 23.2%, market YES 51.8%, blended NO 62.5%, executable NO quote $0.51, edge +11.5 pp, EV +$0.225 per dollar before fees, recommended scaled stake $58; all 8 safety checks passed. Dec 15 13:39 EST portfolio screenshot confirms $0.58 cost and $1.09 payout if right; exact fill and fees not separately shown. Settlement pending.
+- **Dec 16:** lamp_obs; Dec 15 13:37:27 EST; model YES 23.2%, market YES 51.8%, blended NO 62.5%, executable NO quote $0.51, edge +11.5 pp, EV +$0.225 per dollar before fees, recommended scaled stake $58; all 8 safety checks passed. Dec 15 13:39 EST portfolio screenshot confirms $0.58 cost and $1.09 payout if right; Dec 16 detailed positions screenshot confirms 1.09 contracts, average price 52.75 cents, displayed cost $0.57, payout $1.09, last traded 10 cents, market value $0.11 and total return -$0.47 (-81%). Prior $0.58 all-in cost retained; exact fee breakdown unconfirmed. Settlement pending.
 
 ## Screenshot reconciliation and limitations
 
-The Dec 15 13:39 EST portfolio screenshot shows $10.05 account value, $9.17 cash, and $0.88 combined open-position value against $1.17 open cost. Open unrealized P&L is therefore -$0.29; combined ledger realized and unrealized P&L is +$0.03 (+$3 scaled). Account equity is separately reported as displayed, not inferred from the ledger. The Dec 15 NO chance is 17% (buy quote 21%); Dec 16 NO chance is 51%. Individual marks of $0.34 and $0.54 are estimates allocated to reconcile the screenshot total, not confirmed cash-out values. Dec 16 quantity is approximated from the rounded $1.09 payout and the entry-price field is implied all-in cost/payout, not a verified fill.
+The Dec 16 12:35 EST positions screenshot shows the remaining Dec 16 position valued at $0.11, with displayed return -$0.47 (-81%). At that snapshot, combined ledger P&L is -$0.74 (-$74 scaled), including -$0.27 realized and -$0.47 unrealized. The Dec 16 12:36 EST history screenshot separately shows $9.27 portfolio value ($9.17 cash and $0.10 positions), reflecting a slightly later mark, and confirms the Dec 15 loss. Exact fee and rounding reconciliation remains unavailable.
+
+The Dec 15 13:39 EST portfolio screenshot shows $10.05 account value, $9.17 cash, and $0.88 combined open-position value against $1.17 open cost. Open unrealized P&L is therefore -$0.29; combined ledger realized and unrealized P&L is +$0.03 (+$3 scaled). Account equity is separately reported as displayed, not inferred from the ledger. The Dec 15 NO chance is 17% (buy quote 21%); Dec 16 NO chance is 51%. Individual marks of $0.34 and $0.54 are estimates allocated to reconcile the screenshot total, not confirmed cash-out values. At that earlier snapshot Dec 16 quantity and entry-price field were estimates, superseded by the Dec 16 detailed position screenshot.
 
 At Dec 8 13:29 EST, the portfolio screenshot displays $0.99 total open-position value and NO chances of 9% (Dec 8) and 52% (Dec 9). The earlier 13:28 screenshot showed the Dec 8 position alone valued at $0.02. Individual marks at 13:29 are approximate ($0.02 and $0.97), consistent with the rounded total. These are not settlement outcomes.
 
-For Dec 8 and Dec 9, exact execution quantities, average fill prices and fees are not available from the portfolio screenshots. To retain numeric compatibility with the tracker, contracts are approximated using the rounded displayed payout and the avg_entry_price field contains implied all-in cost divided by displayed payout, not a verified fill price. The last_traded_price field uses the displayed NO chance as a mark proxy. Original decision-time executable quotes remain documented separately in the notes and decision snapshots. Replace estimates when detailed fill receipts are available. The displayed return fields are blank for the open positions because no individual return percentages were shown.
+For Dec 8 and Dec 9, exact execution quantities, average fill prices and fees are not available from the portfolio screenshots. To retain numeric compatibility with the tracker, contracts are approximated using the rounded displayed payout and the avg_entry_price field contains implied all-in cost divided by displayed payout, not a verified fill price. The last_traded_price field uses the displayed NO chance as a mark proxy. Original decision-time executable quotes remain documented separately in the notes and decision snapshots. Replace estimates when detailed fill receipts are available. The earlier open-position screenshots did not always show individual returns; the latest Dec 16 detailed snapshot includes the displayed return.
 
 Course email confirmation and official eligibility remain separate from this ledger; do not count the eight positions as eight confirmed official course submissions.
