@@ -6,6 +6,10 @@ An applied forecasting project combining historical weather observations, operat
 
 > **Default model: `lamp_obs`.** The dashboard and the daily betting command price the six NYC contracts with the model that reads the NBM, GFS MOS, LAMP and the hourly Central Park readings. The earlier NBM and GFS model, `empirical_gfs`, stays in the code as the comparison baseline and can be selected with `BET_MODEL=empirical_gfs` in the private `.env` (see "Daily recommendation"). `lamp_obs` was chosen because it scored better than `empirical_gfs` on past days at every lead time and every decision time we tested. Kalshi's prices still scored better than either model, so the betting rule blends the model with the market and neither model has shown a profit. The research commands (`validate_model`, `market_backtest`, `reproduce`, `predict`) keep their `--experimental` switch: without it they score the baseline alone, with it they compare both.
 
+## Project closeout — December 19, 2026
+
+**Live betting phase closed.** The executed sample is frozen at ten positions. Nine have settled (three wins, six losses); the December 19 position awaits verified settlement. See the [betting closeout report](docs/betting_closeout.md) and [executed position ledger](bets/kalshi_positions.csv) for the reconciled results, deviations and pending checks. The course email submissions remain a separate private record and have not been verified by the public ledger. Do not generate new official proposals or add new executions for this project; historical replay, forecast evaluation and settlement reconciliation remain available. The operational recommendation instructions below are retained for reproducibility, not as a request to continue betting.
+
 ## Research questions
 1. How accurately can historical observations and National Weather Service (NWS) forecasts estimate NYC daily highs?
 2. How can forecast uncertainty be translated into probabilities for exact-temperature and range outcomes?
