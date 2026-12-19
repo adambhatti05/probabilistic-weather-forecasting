@@ -575,6 +575,7 @@ def main():
         note = st.empty()
     st.html('<div class="kicker">NYC daily high temperature &nbsp;/&nbsp; Kalshi</div>')
     st.title(section)
+    st.info("Project betting phase closed December 19, 2026. No new positions; historical analysis and settlement reconciliation only.")
     strategy, strategy_source = betting.load_strategy()
     db.check_strategy(strategy)
     selection = (auto, manual, mode, strategy, model_name)
@@ -612,7 +613,10 @@ def main():
     elif section == SECTIONS[2]:
         market_comparison(snap, strategy)
     elif section == SECTIONS[3]:
-        recommendations(snap, strategy, strategy_source)
+        if live:
+            st.info("Live recommendations and new email drafts are closed for this project. Use Historical replay for research or Bet Tracker to review executed positions.")
+        else:
+            recommendations(snap, strategy, strategy_source)
     elif section == SECTIONS[4]:
         tracker(strategy)
     elif section == SECTIONS[5]:
@@ -626,6 +630,7 @@ def bet_ledger():
     frame = positions.load_positions(POSITION_LOG)
     summary = positions.position_summary(frame)
     st.subheader("Kalshi bet ledger")
+    st.caption("Executed sample frozen December 19, 2026. The final open position remains pending until verified settlement.")
     st.caption("Actual Kalshi positions used in the ORCA project dataset. Settled cashflows and open-position marks are reported separately. Course email submissions are tracked separately under Course Submission Tracker.")
     a, b, c, d, e, f = st.columns(6)
     a.metric("Total actual cost", f"${summary['cost']:.2f}")
