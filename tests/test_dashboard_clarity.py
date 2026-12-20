@@ -381,6 +381,7 @@ def run_app(snapshot, tmp_path, monkeypatch, weight=STRATEGY.market_weight):
     monkeypatch.setattr(data, "load_snapshot", lambda *args: snapshot)
     (tmp_path / "strategy.local.json").write_text(json.dumps({"market_weight": weight}))
     app = AppTest.from_file(APP, default_timeout=30).run()
+    app.radio[0].set_value("Daily Overview").run()
     if snapshot.mode == "Historical replay":
         app.selectbox[0].set_value("Historical replay").run()
     app.button[0].click().run()
@@ -456,6 +457,7 @@ def test_automatic_target_and_manual_date_are_both_available(snapshot, tmp_path,
     monkeypatch.setattr(data.ds, "fetch_kalshi_markets", lambda *a, **kw: two_events(snapshot))
     monkeypatch.setattr(data, "load_snapshot", lambda day, *args: loaded.append(pd.Timestamp(day)) or snapshot)
     app = AppTest.from_file(APP, default_timeout=30).run()
+    app.radio[0].set_value("Daily Overview").run()
     assert app.toggle[0].value and not app.date_input          # automatic by default, no date to guess
     app.button[0].click().run()
     assert loaded == [pd.Timestamp("2026-12-09")] and not app.exception

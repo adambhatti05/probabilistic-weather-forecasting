@@ -751,10 +751,7 @@ def main():
         note = st.empty()
     st.html('<div class="kicker">NYC daily high temperature &nbsp;/&nbsp; Kalshi</div>')
     st.title(section)
-    if section == "Final Presentation":
-        presentation(*betting.load_strategy())
-        return
-    if not (section == "Betting Recommendations" and mode == "Live market"):  # that page carries its own, longer notice
+    if section != "Final Presentation" and not (section == "Betting Recommendations" and mode == "Live market"):
         st.info("Project betting phase closed December 19, 2026. No new positions. Betting Recommendations still shows what the "
                 "model would pick on the live market, as a demonstration that is never recorded.")
     strategy, strategy_source = betting.load_strategy()
@@ -787,7 +784,9 @@ def main():
             note.caption(f"Loaded · {pd.Timestamp(target):%a %b %d} · {db.kalshi_event_ticker(KALSHI_SERIES_TICKER, target)}"
                          + (f". Also open · {others} (switch off automatic to load it)." if others else "."))
     snap = st.session_state.get("snapshot")
-    if section == "Daily Overview":
+    if section == "Final Presentation":
+        presentation(strategy, strategy_source)
+    elif section == "Daily Overview":
         overview(snap, target, now.date())
     elif section == "Temperature Probabilities":
         probabilities(snap, target, mode)
@@ -806,7 +805,8 @@ def bet_ledger():
     frame = positions.load_positions(POSITION_LOG)
     summary = positions.position_summary(frame)
     st.subheader("Kalshi bet ledger")
-    st.caption("Executed sample frozen December 19, 2026. The final open position remains pending until verified settlement.")
+    st.caption("Executed sample frozen December 19, 2026. " + ("The final open position remains pending until verified settlement."
+                                                              if summary["open_positions"] else "Every position has settled."))
     st.caption("Actual Kalshi positions used in the ORCA project dataset. Settled cashflows and open-position marks are reported separately. Official course email submissions are separate from this executed-position ledger.")
     a, b, c, d, e, f = st.columns(6)
     a.metric("Total actual cost", f"${summary['cost']:.2f}")

@@ -238,8 +238,13 @@ def test_dashboard_sections_with_data(snapshot, tmp_path, monkeypatch):
     monkeypatch.setattr(data, "load_snapshot", lambda *args: snapshot)
     (tmp_path / "strategy.local.json").write_text('{"market_weight":0.0}')
     app = AppTest.from_file(APP, default_timeout=20).run()
+    assert app.radio[0].value == "Final Presentation"
+    assert "Course Submission Tracker" not in app.radio[0].options
+    # The sidebar's forecast controls also work on the default presentation page.
     app.button[0].click().run()
-    assert app.metric[0].value.endswith("°F")
+    app.radio[0].set_value("Daily Overview").run()
+    assert not app.exception and not app.error
+    assert {m.label: m.value for m in app.metric}["Predicted high"].endswith("°F")
     for section in ["Temperature Probabilities", "Kalshi Market Comparison", "Betting Recommendations", "Model Performance"]:
         app.radio[0].set_value(section).run()
         assert not app.exception and not app.error, (section, [e.value for e in app.error])
@@ -248,8 +253,10 @@ def test_dashboard_sections_with_data(snapshot, tmp_path, monkeypatch):
             assert any("Live demonstration" in e.value for e in app.info)
             assert [m for m in app.metric if m.label == "Suggested stake"] and not app.text_area
             assert not any(b.label == "Generate manual email draft" for b in app.button)
-    app.radio[0].set_value("Course Submission Tracker").run()
-    assert app.metric[0].value == "0 / 5" and not app.checkbox
+    app.radio[0].set_value("Bet Tracker").run()
+    assert not app.exception and not app.error
+    assert "Kalshi bet ledger" in [x.value for x in app.subheader]
+    assert not app.checkbox
     assert not (tmp_path / "bets/bet_log.csv").exists()
 
 
@@ -276,6 +283,10 @@ def test_bet_ledger_view_is_separate_from_course_submission_tracker(snapshot, tm
     assert not app.exception and not app.error
     assert "Kalshi bet ledger" in [x.value for x in app.subheader]
     assert "Total actual cost" in [x.label for x in app.metric]
+    from src import position_tracker as pt
+    summary = pt.position_summary(pt.load_positions(Path(APP).parent / "bets" / "kalshi_positions.csv"))
+    expected = "The final open position remains pending until verified settlement." if summary["open_positions"] else "Every position has settled."
+    assert any(expected in x.value for x in app.caption)
     assert any("executed sample is frozen" in x.value for x in app.info)
     assert not any(b.label == "Save executed bet" for b in app.button)
     assert not (tmp_path / "bets/bet_log.csv").exists()
