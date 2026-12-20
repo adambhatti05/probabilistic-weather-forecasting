@@ -2,7 +2,7 @@
 
 **Forecasting the Future · Adam Bhatti and Eric Wei · December 19, 2026 (ET)**
 
-**Status: betting phase closed.** The team elected to stop adding positions on December 19. This is a freeze of the executed sample, not a claim that every position has settled. The December 19 contract remains open in the last verified position snapshot. Subsequent work is limited to reconciliation, settlement, analysis and presentation.
+**Status: betting phase closed.** The team elected to stop adding positions on December 19. The executed sample is frozen at ten positions. The last one, December 19, settled as a loss on December 20, so every position has now settled. Subsequent work is limited to reconciliation, settlement, analysis and presentation.
 
 ## Executed positions
 
@@ -19,23 +19,20 @@ Source of truth: [public position ledger](../bets/kalshi_positions.csv). Amounts
 | 2026-12-15 | NO | 64° to 65° | $0.59 | $0.00 | −$0.59 | settled |
 | 2026-12-16 | NO | 57° to 58° | $0.57 | $0.00 | −$0.57 | settled |
 | 2026-12-17 | NO | 45° to 46° | $1.99 | $2.52 | +$0.53 | settled |
-| 2026-12-19 | NO | 40° to 41° | $0.65 | Pending | Pending | open |
+| 2026-12-19 | NO | 40° to 41° | $0.65 | $0.00 | −$0.65 | settled |
 
-## Reconciliation as of December 19
+## Reconciliation as of December 20 (all ten positions settled)
 
 | Metric | Actual | 100× reference scale |
 |---|---:|---:|
 | Total executed cost | $6.07 | $607.00 |
-| Settled cost | $5.42 | $542.00 |
+| Settled cost | $6.07 | $607.00 |
 | Settled payouts | $5.11 | $511.00 |
-| Realized P&L | −$0.31 | −$31.00 |
-| Open cost | $0.65 | $65.00 |
-| Last recorded open market value | $0.62 | $62.00 |
-| Unrealized P&L at last recorded mark | −$0.03 | −$3.00 |
-| Marked total P&L (not final) | −$0.34 | −$34.00 |
+| Realized P&L | −$0.96 | −$96.00 |
+| Open cost | $0.00 | $0.00 |
 
-- 10 executed positions; 9 settled (3 wins and 6 losses), 1 open. Settled win rate 33.3%; realized ROI -5.72% (realized P&L divided by settled cost).
-- The open mark is from the recorded December 18 screenshot, not a December 19 live quote. Do not treat it as a final payout. Leave the last row open until settlement is verified.
+- 10 executed positions, all settled (3 wins and 7 losses). Win rate 30.0%; realized ROI -15.82% (realized P&L divided by settled cost).
+- The December 19 settlement was recorded on December 20 from Kalshi's public market record (KXHIGHNY-26DEC19-B40.5 finalized, result YES, expiration value 41), which agrees with the 41°F high in the NWS climate report. It has not been checked against an account history screenshot.
 - The reported costs and payouts use the displayed ledger amounts; exact fee breakdowns are not available for every entry.
 
 ## Decision record and deviations
@@ -46,7 +43,7 @@ The December 15 target was a documented manual override of a NO BET decision (45
 
 ## Expected P&L and probability scoring
 
-For the eight settled rows with a recorded selected-side probability q, the mean q is 60.4%, hit rate 37.5% and mean Brier 0.2375. December 6 has no saved q and is excluded from these probability-dependent measures. The actual-cash expected P&L is sum(q × payout_if_right − cost) = $1.0286 (+$102.86 on the reference scale), compared with −$0.21 realized (−$21 reference) for those eight rows. The hypothetical no-fee linear calculation sum(s × (q/p − 1)), with displayed average price p and reference stake s, gives +$108.20; it is not an actual-cash expectation or a course score. The difference reflects rounded quantities/prices and fees, particularly December 15 (two contracts at 28¢ plus 3¢ fees). The pending December 19 row contributes +$0.30128 expected actual P&L but no realized payout or Brier term until settlement.
+For the nine settled rows with a recorded selected-side probability q, the mean q is 59.3%, hit rate 33.3% and mean Brier 0.2396 (before the December 19 settlement, on eight rows: 60.4%, 37.5% and 0.2375). December 6 has no saved q and is excluded from these probability-dependent measures. The actual-cash expected P&L is sum(q × payout_if_right − cost) = $1.3299 (+$132.99 on the reference scale), compared with −$0.86 realized (−$86 reference) for those nine rows. The hypothetical no-fee linear calculation sum(s × (q/p − 1)), with displayed average price p and reference stake s, gives +$138.40; it is not an actual-cash expectation or a course score. The difference reflects rounded quantities/prices and fees, particularly December 15 (two contracts at 28¢ plus 3¢ fees).
 
 ## Official course record
 

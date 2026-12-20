@@ -53,9 +53,9 @@ The machine-readable record is `no_bet_decisions.csv`. Preserve this decision re
 | Dec 15 | NO / 64–65°F | $0.59 | $59 | $0.00 | -$0.59 | Settled loss — manual override |
 | Dec 16 | NO / 57–58°F | $0.57 | $57 | $0.00 | -$0.57 | Settled loss |
 | Dec 17 | NO / 45–46°F | $1.99 | $199 | $2.52 | +$0.53 | Settled win — size override |
-| Dec 19 | NO / 40–41°F | $0.65 | $65 | Pending | Pending | Open |
+| Dec 19 | NO / 40–41°F | $0.65 | $65 | $0.00 | -$0.65 | Settled loss |
 
-**Nine of ten positions settled:** $5.42 actual cost ($542 reference), $5.11 payout ($511 reference), **−$0.31 realized P&L (−$31 reference)**, 3 wins and 6 losses, ROI −5.72%. Total executed cost $6.07 ($607 reference). December 19 remains open, last recorded value $0.62 from the December 18 snapshot; unrealized P&L −$0.03. No current mark or final payout is inferred.
+**All ten positions settled:** $6.07 actual cost ($607 reference), $5.11 payout ($511 reference), **−$0.96 realized P&L (−$96 reference)**, 3 wins and 7 losses, ROI −15.82%. The December 19 settlement (loss) was recorded on December 20 from Kalshi's public market record, not from an account history screenshot.
 
 ## Preserved decision snapshots
 
@@ -70,7 +70,7 @@ The machine-readable record is `no_bet_decisions.csv`. Preserve this decision re
 
 - **Dec 17:** Earlier Dec 16 12:35:02 EST snapshot returned NO BET; later 17:06:19 EST snapshot qualified NO 45–46°F with all 8 checks passed, model YES 11.1%, market YES 22.6%, blended NO 83.2%, NO quote $0.77, edge +6.2 pp, EV +$0.080 per dollar, recommended scaled stake $66. Executed size differed: 2.52 contracts, 79.1-cent average price, displayed cost $1.99 ($199 scaled), payout $2.52, last traded 78 cents, market value $1.97 and displayed return -$0.03 (-1%). The December 18 settlement screenshot confirms $1.99 cost and $2.52 payout, +$0.53 realized P&L; fees unconfirmed.
 
-- **Dec 19:** lamp_obs; Dec 18 11:16:57 EST; model YES 30.5%, market YES 68.2%, blended NO 50.6%, NO quote 33¢, +17.6 pp edge and $65 recommended scaled stake. Actual displayed cost $0.65, potential payout $1.88; last recorded value $0.62. Settlement unverified.
+- **Dec 19:** lamp_obs; Dec 18 11:16:57 EST; model YES 30.5%, market YES 68.2%, blended NO 50.6%, NO quote 33¢, +17.6 pp edge and $65 recommended scaled stake. Actual displayed cost $0.65, potential payout $1.88; last recorded value $0.62. Settled loss: Kalshi's public market record shows result YES at 41°F, payout $0.00.
 
 ## Earlier screenshot reconciliation and limitations (historical marks only)
 

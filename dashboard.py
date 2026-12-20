@@ -808,7 +808,8 @@ def bet_ledger():
     frame = positions.load_positions(POSITION_LOG)
     summary = positions.position_summary(frame)
     st.subheader("Kalshi bet ledger")
-    st.caption("Executed sample frozen December 19, 2026. The final open position remains pending until verified settlement.")
+    st.caption("Executed sample frozen December 19, 2026. " + ("The final open position remains pending until verified settlement."
+                                                              if summary["open_positions"] else "Every position has settled."))
     st.caption("Actual Kalshi positions used in the ORCA project dataset. Settled cashflows and open-position marks are reported separately. Course email submissions are tracked separately under Course Submission Tracker.")
     a, b, c, d, e, f = st.columns(6)
     a.metric("Total actual cost", f"${summary['cost']:.2f}")
