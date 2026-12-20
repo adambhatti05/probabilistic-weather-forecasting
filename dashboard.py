@@ -11,7 +11,7 @@ import streamlit as st
 from matplotlib.figure import Figure
 from matplotlib.ticker import PercentFormatter
 
-from src import betting, daily_bet as db, dashboard_data as data, data_sources as ds, position_tracker as positions
+from src import betting, daily_bet as db, dashboard_data as data, data_sources as ds, position_tracker as positions, presentation as deck
 from src.config import (BETS_DIR, COURSE_BETS, COURSE_MAX_STAKE, COURSE_TIMEZONE, FINAL_SETTLEMENT,
                         FINAL_SUBMISSION, KALSHI_SERIES_TICKER, PROCESSED_DATA_DIR)
 from src.validate_model import summarise
@@ -22,7 +22,7 @@ PROCESSED = Path(PROCESSED_DATA_DIR)
 PRIVATE = Path(BETS_DIR)
 POSITION_LOG = ROOT / "bets" / "kalshi_positions.csv"
 SECTIONS = ("Daily Overview", "Temperature Probabilities", "Kalshi Market Comparison",
-            "Betting Recommendations", "Course Submission Tracker", "Bet Tracker", "Model Performance")
+            "Betting Recommendations", "Course Submission Tracker", "Bet Tracker", "Model Performance", "Final Presentation")
 TEAL, NAVY, GOLD = "#147268", "#183440", "#a86420"
 DATA_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError)
 
@@ -328,9 +328,10 @@ def quote_caption(snap):
             "Five-minute window; the book is read again when a draft is generated.")
 
 
-def recommendation_card(card, strategy, historical):
+def recommendation_card(card, strategy, historical, demo=False):
     with st.container(border=True):
-        st.html(f'<div class="kicker">{"Historical selection · not tradable" if historical else "Recommended bet"}</div>')
+        kicker = "Historical selection · not tradable" if historical else "Live demonstration · not a project bet" if demo else "Recommended bet"
+        st.html(f'<div class="kicker">{kicker}</div>')
         st.markdown(f"## BUY {card['side']} · {card['label']}")
         st.markdown(
             f"- **Market** · NYC daily high temperature (Central Park)\n"
@@ -365,13 +366,18 @@ def recommendation_card(card, strategy, historical):
 
 
 @st.fragment(run_every="30s")
-def recommendations(snap, strategy, source):
+def recommendations(snap, strategy, source, demo=False):
+    """``demo`` shows what the live rule picks now, after the betting phase: no draft, no log, nothing recorded."""
     try:
-        log = data.official_log(PRIVATE)
-        status = data.trade_status(snap, strategy, source, log)
+        log = None if demo else data.official_log(PRIVATE)
+        status = data.trade_status(snap, strategy, source, log, demo=demo)
     except DATA_ERRORS as exc:
         log, status = None, {"state":"blocked", "reasons":[str(exc)], "checks":[]}
     state = status["state"]
+    if demo and snap is not None and snap.mode == "Live market":
+        st.info("**Live demonstration.** The project's betting phase closed on December 19, 2026. This page still runs the same "
+                "model, strategy and market checks on the current Kalshi book to show what the rule would pick right now. "
+                "Nothing here is drafted, recorded or added to the ledger.")
     if state == "empty":
         st.info("NO BET · Nothing is loaded. Press **Load forecast** to read the weather guidance and the Kalshi book.")
         return
@@ -391,16 +397,17 @@ def recommendations(snap, strategy, source):
         with st.expander(f"Live-market safety checks · {len(status['checks']) - failed} of {len(status['checks'])} passed", expanded=bool(failed)):
             for check in status["checks"]:
                 st.markdown(f"{'✅' if check['ok'] else '❌'} **{check['check']}** · {check['detail']}")
-            st.caption("All checks must pass before a bet is shown. The Kalshi book is read again when a draft is generated, "
-                       "and the draft is refused if the recommended contract or side changed.")
+            st.caption("All checks must pass before a bet is shown. " + (
+                "The course-rule check (window, five bets, bankroll) is left out of a demonstration." if demo else
+                "The Kalshi book is read again when a draft is generated, and the draft is refused if the recommended contract or side changed."))
     if not analysis:
         if historical:
             missing_data(snap)
         source_details(snap)
         return
     card = data.recommendation(snap, strategy)
-    if card and (state == "actionable" or historical):
-        recommendation_card(card, strategy, historical)
+    if card and (state in ("actionable", "demo") or historical):
+        recommendation_card(card, strategy, historical, demo=state == "demo")
     st.caption(f"Ranking at {local_time(snap.decision)}" + ("" if historical else f" · {quote_caption(snap)}"))
     strategy_caption(strategy, source)
     if log is not None and not historical:
@@ -549,6 +556,174 @@ def performance():
     st.caption("A point on the dashed line means the predicted probability matched the frequency of the outcome. The CSV includes the number of forecasts behind each point.")
     csv_download(cal.assign(**sample), "model-calibration.csv")
 
+def money(value, digits=0):
+    return "—" if pd.isna(value) else f"{'−' if value < 0 else '+'}${abs(value):,.{digits}f}"
+
+
+def presentation(strategy, source):
+    """The class presentation: question, data and model, back-test, the ten bets, and what comes next."""
+    st.caption(f"Adam Bhatti and Eric Wei · ORCA E2500 · December 22, 2026 · Historical analysis frozen through {deck.FROZEN_THROUGH}")
+    question, model, backtest, bets, more = st.tabs(
+        ["1 · The question", "2 · Data and model", "3 · Back-test", "4 · Our ten bets", "5 · With more time"])
+
+    with question:
+        st.header("Can past forecast errors beat the price of a two-degree range?")
+        st.markdown(
+            "Every day Kalshi lists six contracts on the **highest temperature at Central Park**: two tails and four "
+            "two-degree ranges. Exactly one pays $1. We estimate the chance of each range from weather guidance and "
+            "compare it with the price a buyer would actually pay.")
+        a, b, c = st.columns(3)
+        a.metric("Event", "NYC daily high", help="One climate day at the Central Park station (KNYC) is one event; its six contracts are its possible outcomes.")
+        b.metric("Past forecasts replayed", "394 days", help="Cold-season dates from November 1, 2023 through December 4, 2026, at five lead times.")
+        c.metric("Settlement check", "364 of 364", help="Kalshi's winning range matched the range containing the NWS climate-report high on every matched historical event.")
+        st.markdown(
+            "**Why this market.** The same question recurs daily, one station supplies the answer, and the answer is "
+            "observable, so we could score hundreds of comparable past forecasts before committing to real ones.\n\n"
+            "**Where an edge could come from.** A newer short-range forecast, or a thermometer already running colder "
+            "than the last bulletin, can move probability across a two-degree boundary before the quote adjusts. "
+            "Traders see much of the same information, so a large disagreement is also a reason to recheck the station, "
+            "the contract wording, the clock and the price.")
+
+    with model:
+        st.header("Start from the forecast, model the error that is left")
+        st.markdown("**High = NBM forecast + bias + feature correction + spread-adjusted error**")
+        left, right = st.columns(2)
+        left.markdown(
+            "**Data** (Iowa Environmental Mesonet archives and Kalshi's public API)\n"
+            "- **NWS Daily Climate Report** · the official high, our target\n"
+            "- **NBM** · the starting forecast and its ensemble spread\n"
+            "- **GFS MOS and LAMP** · second opinions; LAMP is the short-range one\n"
+            "- **Central Park hourly readings** · recent forecast errors and the high so far\n"
+            "- **Kalshi quotes** · contract ranges, bid and ask, settlements")
+        right.markdown(
+            "**Model** (`lamp_obs`, the default since December 6)\n"
+            "1. Ridge regression corrects the NBM high using the other guidance and recent station errors.\n"
+            "2. The size of the remaining error scales with the ensemble spread.\n"
+            "3. Its shape comes from smoothed past errors, so it can be skewed.\n"
+            "4. Temperatures below the high already observed are ruled out.\n"
+            "5. Summing the integer degrees in each range gives six probabilities.")
+        st.subheader("Each added input improved the 12-hour forecast")
+        table = deck.VALIDATION_12H
+        fig, ax = axes("Mean absolute error of the forecast high, 12 hours ahead  ·  393 past days", 3.1)
+        shown = table.iloc[1:]
+        bars = ax.barh(np.arange(len(shown)), shown["MAE (°F)"], height=.62,
+                       color=[TEAL if "lamp_obs" in name else "#81ada5" for name in shown.Model])
+        ax.bar_label(bars, labels=[f"{v:.2f} °F" for v in shown["MAE (°F)"]], padding=4, color=NAVY, fontsize=9)
+        ax.set_yticks(np.arange(len(shown)), shown.Model)
+        ax.invert_yaxis()
+        ax.grid(False)
+        ax.set_xlim(0, shown["MAE (°F)"].max()*1.15)
+        ax.set_xlabel("Each forecast is fitted only on earlier verified days. Seasonal climatology, not drawn, misses by 6.94 °F.", fontsize=8, color=NAVY)
+        show_figure(fig, "presentation-validation-mae.png")
+        st.dataframe(table, hide_index=True, width="stretch", column_config={
+            "MAE (°F)":st.column_config.NumberColumn(format="%.3f"), "Bin Brier":st.column_config.NumberColumn(format="%.3f"),
+            "80% interval cover (%)":st.column_config.NumberColumn(format="%.1f")})
+        st.caption("MAE is the average miss in degrees. Bin Brier is the squared probability error across the six ranges. "
+                   "Lower is better for both. The 80% interval should contain the high about 80% of the time.")
+
+    with backtest:
+        st.header("Better weather forecasts, but the market was still ahead")
+        market = deck.MARKET_BRIER
+        fig, ax = axes("Brier score against Kalshi at five decision times  ·  lower is better", 3.3)
+        x = np.arange(len(market))
+        for name, color, style in (("empirical_gfs", "#81ada5", "-"), ("lamp_obs", TEAL, "-"), ("Kalshi market", GOLD, "-"), ("Blend", NAVY, "--")):
+            ax.plot(x, market[name], marker="o", color=color, linestyle=style, label=name, lw=1.8, ms=5)
+        ax.set_xticks(x, market["Decision (EST)"])
+        ax.legend(frameon=False, fontsize=8, ncols=4, loc="upper right")
+        ax.set_ylim(.08, .13)
+        show_figure(fig, "presentation-market-brier.png")
+        st.dataframe(market, hide_index=True, width="stretch", column_config={
+            name:st.column_config.NumberColumn(format="%.4f") for name in ("empirical_gfs", "lamp_obs", "Kalshi market", "Blend")})
+        st.markdown(
+            "- `lamp_obs` beat our first model at every decision time, and **Kalshi's prices beat both** at every decision time.\n"
+            "- At 4 p.m. the day before, `lamp_obs` trailed the market by 0.0086 (95% interval 0.0032 to 0.0137).\n"
+            "- A blend of model and market is statistically level with the market, so we bet on the blend and "
+            "always check the price a buyer actually pays, never the midpoint.")
+        st.subheader("The betting rule on past events")
+        r = deck.BET_BACKTEST
+        a, b, c, d = st.columns(4)
+        a.metric("Simulated bets", f"{r['bets']} of {r['events']} events", help="The team's saved strategy at 16:00 on the prior day, through December 4, 2026.")
+        b.metric("Realized profit", f"${r['realized']:,.0f}")
+        b.caption(f"{r['roi']:.1%} on ${r['staked']:,} staked")
+        c.metric("Hit rate", f"{r['hit_rate']:.1%}",
+                 help="Share of simulated bets that won, against the average win probability the rule stated.")
+        c.caption(f"stated {r['stated_win_prob']:.1%}")
+        d.metric("Median five-bet bankroll", f"${r['median_bankroll']:,.0f}",
+                 help=f"{r['replays']} overlapping five-slot replays starting from $1,000; 10th to 90th percentile ${r['p10_bankroll']:,.0f} to ${r['p90_bankroll']:,.0f}.")
+        d.caption(f"{r['replays_below_start']:.0%} of replays lose money")
+        st.caption(f"The 95% interval for the mean return per bet is {r['roi_interval'][0]:+.1%} to {r['roi_interval'][1]:+.1%}, which includes zero. "
+                   "These results come from the same period we used to choose features and settings, so they are optimistic.")
+        st.caption(f"How a bet is chosen · price both sides of all six ranges · blend model and market ({strategy.market_weight:.0%} market) · "
+                   f"require {100*strategy.min_edge:.0f} points of edge, a {strategy.min_win_prob:.0%} win probability and a spread of at most "
+                   f"${strategy.max_spread:.2f} · stake {strategy.kelly_fraction:.2f} × Kelly, at most ${strategy.max_stake:.0f} · settings from {source}.")
+
+    with bets:
+        st.header("Ten live bets, all NO on one two-degree range")
+        results = deck.bet_results(positions.load_positions(POSITION_LOG))
+        if results.empty:
+            st.info("The position ledger bets/kalshi_positions.csv is empty.")
+        else:
+            total = deck.bet_summary(results)
+            a, b, c, d = st.columns(4)
+            a.metric("Settled bets won", f"{total['wins']} of {total['settled']}")
+            a.caption(f"{total['open']} still open" if total["open"] else "")
+            b.metric("Realized P&L", money(total["realized"]),
+                     help=f"Bankroll ${total['bankroll']:,.0f} from $1,000, on the ledger's 100× reference scale.")
+            b.caption(f"{total['roi']:+.1%} on ${total['stake']:,.0f} staked")
+            c.metric("Expected P&L", money(total["expected"], 2),
+                     help="Stake × (win probability ÷ price − 1), summed over settled bets with a saved probability.")
+            c.caption(f"realized {money(total['realized_scored'])} on the same {total['scored']} bets")
+            d.metric("Brier score", f"{total['brier']:.4f}",
+                     help=f"Mean of (win probability − outcome)² over the {total['scored']} settled bets with a saved probability.")
+            d.caption("0.25 = always saying 50%")
+            done = results[results.status.eq("settled")]
+            fig, ax = axes("Expected and realized P&L per bet  ·  100× reference scale", 3.1)
+            x = np.arange(len(done))
+            ax.bar(x - .2, done.expected_pnl.fillna(0), width=.38, color="#81ada5", label="Expected")
+            ax.bar(x + .2, done.realized_pnl, width=.38, color=[TEAL if won else GOLD for won in done.won], label="Realized (win teal, loss gold)")
+            ax.axhline(0, color="#83918d", lw=.8)
+            ax.set_xticks(x, [f"{pd.Timestamp(day):%b %d}" for day in done.target_date])
+            ax.yaxis.set_major_formatter(lambda v, _: f"{'−' if v < 0 else ''}${abs(v):.0f}")
+            ax.legend(frameon=False, fontsize=8, loc="upper left")
+            show_figure(fig, "presentation-bet-pnl.png")
+            outcome = np.where(results.status.ne("settled"), "Open in ledger", np.where(results.won.fillna(False).astype(bool), "Win", "Loss"))
+            view = pd.DataFrame({
+                "Event date":[f"{pd.Timestamp(day):%b %d}" for day in results.target_date],
+                "Position":results.side + " on " + results.contract,
+                "Price p (¢)":100*results.price, "Win prob. q (%)":100*results.win_prob, "Stake s ($)":results.stake,
+                "Expected P&L ($)":results.expected_pnl, "Official high (°F)":results.official_high, "Outcome":outcome,
+                "Realized P&L ($)":results.realized_pnl, "Brier term":results.brier_term})
+            st.dataframe(view, hide_index=True, width="stretch", column_config={
+                "Price p (¢)":st.column_config.NumberColumn(format="%.2f"), "Win prob. q (%)":st.column_config.NumberColumn(format="%.1f"),
+                "Stake s ($)":st.column_config.NumberColumn(format="%.0f"), "Expected P&L ($)":st.column_config.NumberColumn(format="%+.2f"),
+                "Official high (°F)":st.column_config.NumberColumn(format="%.0f"),
+                "Realized P&L ($)":st.column_config.NumberColumn(format="%+.0f"), "Brier term":st.column_config.NumberColumn(format="%.4f")})
+            st.caption("Read from bets/kalshi_positions.csv each time this page is drawn. q is the blended probability that the side wins, saved at decision "
+                       "time; it was not saved for December 6. Official highs are from the NWS Daily Climate Report. "
+                       "No side passed the filters on December 12 to 14, and no bet was placed for December 18.")
+            if total["scored"]:
+                midnight = [f"{pd.Timestamp(day):%b %d} ({hour})" for day, hour in deck.MIDNIGHT_HIGHS.items()
+                            if results[results.target_date.eq(day) & results.won.eq(False)].shape[0]]
+                st.markdown(
+                    f"- The {total['scored']} scored bets stated an average **{total['mean_win_prob']:.1%}** chance of winning and won "
+                    f"**{total['hit_rate_scored']:.1%}** of the time: overconfident, as our reliability chart had warned.\n"
+                    + (f"- {len(midnight)} of the losses fell on days when the high was recorded around midnight, a known weakness of the model: "
+                       f"{', '.join(midnight)}.\n" if midnight else "")
+                    + f"- {total['settled']} outcomes leave a lot of room for luck. This sample cannot settle whether the rule finds value at real prices.")
+            csv_download(results, "presentation-bet-results.csv")
+
+    with more:
+        st.header("If we had more time")
+        for number, (title, text) in enumerate(deck.MORE_TIME, 1):
+            st.markdown(f"**{number} · {title}**  \n{text}")
+        st.divider()
+        st.subheader("What we take away")
+        st.markdown(
+            "An overnight thermometer reading can improve a temperature forecast and still leave very little advantage at the quoted price. "
+            "We prefer `lamp_obs` because it forecast the weather better, not because it beat Kalshi.")
+        st.info("**Live demonstration.** Choose **Betting Recommendations** in the sidebar and press **Load forecast** to see what the model "
+                "would pick on the market that is open right now. It is a demonstration and is never recorded.")
+
 
 def main():
     now = db.utc_now().tz_convert(COURSE_TIMEZONE)
@@ -575,7 +750,11 @@ def main():
         note = st.empty()
     st.html('<div class="kicker">NYC daily high temperature &nbsp;/&nbsp; Kalshi</div>')
     st.title(section)
-    st.info("Project betting phase closed December 19, 2026. No new positions; historical analysis and settlement reconciliation only.")
+    if section == "Final Presentation":
+        presentation(*betting.load_strategy())
+        return
+    st.info("Project betting phase closed December 19, 2026. No new positions. Betting Recommendations still shows what the "
+            "model would pick on the live market, as a demonstration that is never recorded.")
     strategy, strategy_source = betting.load_strategy()
     db.check_strategy(strategy)
     selection = (auto, manual, mode, strategy, model_name)
@@ -613,10 +792,7 @@ def main():
     elif section == SECTIONS[2]:
         market_comparison(snap, strategy)
     elif section == SECTIONS[3]:
-        if live:
-            st.info("Live recommendations and new email drafts are closed for this project. Use Historical replay for research or Bet Tracker to review executed positions.")
-        else:
-            recommendations(snap, strategy, strategy_source)
+        recommendations(snap, strategy, strategy_source, demo=live)
     elif section == SECTIONS[4]:
         tracker(strategy)
     elif section == SECTIONS[5]:

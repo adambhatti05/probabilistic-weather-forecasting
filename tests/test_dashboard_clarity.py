@@ -424,16 +424,28 @@ def test_historical_page_shows_selection_with_ticker_and_explanations(snapshot, 
     assert probs["Kalshi"].eq(card["url"]).all() and prices["Kalshi"].eq(card["url"]).all()
 
 
-@pytest.mark.parametrize("market_status", ["active", "closed"])
-def test_live_page_hides_card_and_drafts_after_project_closeout(snapshot, tmp_path, monkeypatch, market_status):
-    book = snapshot.raw_markets.assign(status=market_status)
+def test_live_page_is_a_demonstration_without_drafts_after_project_closeout(snapshot, tmp_path, monkeypatch):
+    view = blended(snapshot)
+    app = run_app(view, tmp_path, monkeypatch)
+    card = data.recommendation(view, STRATEGY)
+    app.radio[0].set_value("Betting Recommendations").run()
+    assert not app.exception and not app.error
+    text = page_text(app)
+    assert "Live demonstration" in text and f"BUY {card['side']} · {card['label']}" in text
+    # The same seven market and forecast checks; the course-rule check is not consulted.
+    assert any("7 of 7 passed" in block.label for block in app.expander)
+    assert {m.label: m.value for m in app.metric}["Suggested stake"] == f"${card['stake']:,.0f}"
+    assert not app.text_area and not [b for b in app.button if b.label == "Generate manual email draft"]
+
+
+def test_live_demonstration_still_says_no_bet_when_the_market_is_closed(snapshot, tmp_path, monkeypatch):
+    book = snapshot.raw_markets.assign(status="closed")
     monkeypatch.setattr(data.ds, "fetch_kalshi_markets", lambda *a, **kw: book)
     app = run_app(blended(snapshot), tmp_path, monkeypatch)
     app.radio[0].set_value("Betting Recommendations").run()
     assert not app.exception
-    assert not app.error
-    assert "Live recommendations and new email drafts are closed" in page_text(app)
-    assert not app.dataframe and not app.text_area
+    assert "NO BET — Market unavailable, closed, stale, or forecast unavailable." in app.error[0].value
+    assert "Kalshi status: closed" in app.error[0].value
     assert not [m for m in app.metric if m.label == "Suggested stake"] and not app.get("link_button")
     assert not [b for b in app.button if b.label == "Generate manual email draft"]
 
@@ -453,3 +465,73 @@ def test_automatic_target_and_manual_date_are_both_available(snapshot, tmp_path,
     assert loaded[-1] == pd.Timestamp("2026-12-08")
     app.selectbox[0].set_value("Historical replay").run()       # replay keeps its date picker and has no automatic mode
     assert app.date_input and not app.toggle
+
+
+# --------------------------------------------------------------------------- #
+# After the betting phase: live demonstration and the presentation page
+# --------------------------------------------------------------------------- #
+def test_demo_shows_the_pick_after_the_window_and_can_never_be_drafted(snapshot, monkeypatch, tmp_path):
+    """Class is on December 22, after the last eligible event: the rule is shown, the course workflow stays shut."""
+    view = blended(snapshot)
+    assert view.analysis["bet"] is not None
+    log = data.official_log(tmp_path)
+    monkeypatch.setattr(db, "window_problems", lambda *args: ["the final email cutoff is 2026-12-22 08:30 ET"])
+    official = data.trade_status(view, STRATEGY, "test", log)
+    assert official["state"] == "blocked" and "final email cutoff" in official["reasons"][0]
+    demo = data.trade_status(view, STRATEGY, "test", None, demo=True)
+    assert demo["state"] == "demo" and all(c["ok"] for c in demo["checks"])
+    assert "Course rules allow this bet" not in [c["check"] for c in demo["checks"]]
+    with pytest.raises(ValueError, match="final email cutoff"):
+        data.save_draft(view, STRATEGY, "test", tmp_path)
+    assert not (tmp_path / "last_proposal.json").exists() and not (tmp_path / "bet_log.csv").exists()
+
+
+def test_demo_still_refuses_a_closed_market_and_reports_no_edge(snapshot, monkeypatch):
+    book = snapshot.raw_markets.assign(status="closed")
+    monkeypatch.setattr(data.ds, "fetch_kalshi_markets", lambda *a, **kw: book)
+    assert data.trade_status(blended(snapshot), STRATEGY, "test", None, demo=True)["state"] == "blocked"
+
+
+def test_presentation_bet_results_follow_the_course_formulas():
+    from src import presentation as deck, position_tracker as pt
+    rows = [
+        {"target_date": "2026-12-09", "side": "NO", "contract": "52° to 53°", "contract_ticker": "A", "avg_entry_price": .5375,
+         "scaled_actual_stake": 100., "bankroll_scale": 100, "blended_no_probability": .677, "status": "settled",
+         "actual_payout": 1.86, "realized_pnl": .86},
+        {"target_date": "2026-12-07", "side": "NO", "contract": "66° to 67°", "contract_ticker": "B", "avg_entry_price": .5674,
+         "scaled_actual_stake": 35., "bankroll_scale": 100, "blended_no_probability": .613, "status": "settled",
+         "actual_payout": 0., "realized_pnl": -.35},
+        {"target_date": "2026-12-06", "side": "NO", "contract": "53° or below", "contract_ticker": "C", "avg_entry_price": .4373,
+         "scaled_actual_stake": 10., "bankroll_scale": 100, "status": "settled", "actual_payout": 0., "realized_pnl": -.10},
+        {"target_date": "2026-12-19", "side": "NO", "contract": "40° to 41°", "contract_ticker": "D", "avg_entry_price": .3455,
+         "scaled_actual_stake": 65., "bankroll_scale": 100, "blended_no_probability": .506, "status": "open"},
+    ]
+    results = deck.bet_results(pd.DataFrame(rows).reindex(columns=pt.POSITION_COLUMNS))
+    assert list(results.target_date) == ["2026-12-06", "2026-12-07", "2026-12-09", "2026-12-19"]
+    won = results.set_index("target_date").loc["2026-12-09"]
+    assert won.expected_pnl == pytest.approx(100*(.677/.5375 - 1)) and won.realized_pnl == pytest.approx(86)
+    assert won.brier_term == pytest.approx((.677 - 1)**2) and won.official_high == 51
+    unscored, pending = results.iloc[0], results.iloc[3]
+    assert pd.isna(unscored.win_prob) and pd.isna(unscored.expected_pnl) and pd.isna(unscored.brier_term)
+    assert pd.isna(pending.realized_pnl) and pd.isna(pending.brier_term) and pending.expected_pnl == pytest.approx(65*(.506/.3455 - 1))
+    total = deck.bet_summary(results)
+    assert (total["settled"], total["open"], total["wins"], total["losses"], total["scored"]) == (3, 1, 1, 2, 2)
+    assert total["stake"] == 145 and total["realized"] == pytest.approx(41) and total["bankroll"] == pytest.approx(1041)
+    assert total["brier"] == pytest.approx(((.677 - 1)**2 + .613**2)/2) and total["hit_rate_scored"] == .5
+
+
+def test_presentation_page_reports_the_repository_ledger(tmp_path, monkeypatch):
+    from src import presentation as deck, position_tracker as pt
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(APP, default_timeout=30).run()
+    app.radio[0].set_value("Final Presentation").run()
+    assert not app.exception and not app.error
+    assert [tab.label for tab in app.tabs] == ["1 · The question", "2 · Data and model", "3 · Back-test", "4 · Our ten bets", "5 · With more time"]
+    results = deck.bet_results(pt.load_positions(Path(APP).parent / "bets" / "kalshi_positions.csv"))
+    total = deck.bet_summary(results)
+    assert len(results) == 10 and results.side.eq("NO").all()
+    shown = {m.label: m.value for m in app.metric}
+    assert shown["Settled bets won"] == f"{total['wins']} of {total['settled']}"
+    assert shown["Brier score"] == f"{total['brier']:.4f}"
+    ledger = next(frame.value for frame in app.dataframe if "Win prob. q (%)" in frame.value)
+    assert len(ledger) == 10 and ledger["Stake s ($)"].sum() == pytest.approx(results.stake.sum())

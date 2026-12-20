@@ -485,11 +485,17 @@ def safety_checks(snap, now=None):
     return checks
 
 
-def trade_status(snap, strategy, source, log, now=None):
+def trade_status(snap, strategy, source, log, now=None, demo=False):
     """Can the dashboard present something to act on right now, and if not, exactly why.
+
+    ``demo`` is for showing the live rule after the project's betting phase:
+    the market and forecast checks are unchanged, the course rules (window,
+    five bets, bankroll) are not consulted, and a qualifying side comes back
+    as "demo", which never offers a draft and is never recorded.
 
     ``state`` is one of
       "actionable"  every safety check and every course rule passes and a side qualifies
+      "demo"        every safety check passes and a side qualifies; demonstration only
       "no_edge"     market and forecast are fine, no side passes the strategy filters
       "blocked"     a safety check or a course rule fails (closed, stale, wrong event, no forecast, ...)
       "replay"      historical replay: research only, never a recommendation to act on
@@ -507,6 +513,8 @@ def trade_status(snap, strategy, source, log, now=None):
         ranked = snap.analysis["candidates"].sort_values("edge", ascending=False).head(3)
         closest = [f"{row['side']} {row['label']}: " + "; ".join(filter_failures(row, strategy)) for _, row in ranked.iterrows()]
         return {"state": "no_edge", "reasons": closest, "checks": checks}
+    if demo:
+        return {"state": "demo", "reasons": [], "checks": checks}
     try:
         checked_proposal(snap, strategy, source, log)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:

@@ -1,6 +1,6 @@
 # Understanding Forecasting the Future
 
-**Project closeout (December 19, 2026):** The live betting phase is closed at ten executed positions. See [the closeout report](betting_closeout.md). The dashboard retains historical replay and settlement reconciliation; new live recommendations and drafts are no longer displayed in the recommendations view. The operational instructions below are retained for reproducibility. Do not add new positions or confuse the public ledger with private official course submissions.
+**Project closeout (December 19, 2026):** The live betting phase is closed at ten executed positions. See [the closeout report](betting_closeout.md). The dashboard retains historical replay and settlement reconciliation. The recommendations view still shows what the model would pick on the open market, labelled as a live demonstration: the market and forecast checks are unchanged, the course-rule check is left out, and no draft can be generated or recorded. The Final Presentation view holds the class presentation, with the bet results computed from the public ledger. The operational instructions below are retained for reproducibility. Do not add new positions or confuse the public ledger with private official course submissions.
 
 Adam Bhatti and Eric Wei forecast the integer daily high at New York City's Central Park climate station for the Columbia ORCA E2500 prediction-market challenge. The output is a probability for each of six temperature ranges. A separate rule decides whether any contract is worth its quoted price.
 
