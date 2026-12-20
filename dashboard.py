@@ -667,64 +667,9 @@ def bet_ledger():
         st.dataframe(view, hide_index=True, width="stretch")
         csv_download(frame, "kalshi-position-ledger.csv")
     else:
-        st.info("No positions recorded yet. Add each executed Kalshi position here so its forecast and settlement can be evaluated in the final report.")
-    with st.expander("Add an executed Kalshi bet", expanded=frame.empty):
-        with st.form("add-personal-position"):
-            target = st.date_input("Contract target date", value=pd.Timestamp("2026-12-06").date())
-            market = st.text_input("Market question", value="Highest temperature in New York City")
-            side = st.selectbox("Side", ["NO", "YES"])
-            contract = st.text_input("Contract bracket", value="53° or below")
-            contracts = st.number_input("Contracts", min_value=0.0001, value=0.22, step=0.01, format="%.4f")
-            avg = st.number_input("Average entry price ($)", min_value=0.0001, max_value=0.9999, value=0.4373, step=0.0001, format="%.4f")
-            cost = st.number_input("Actual cost ($)", min_value=0.0, value=0.10, step=0.01, format="%.2f")
-            payout = st.number_input("Payout if right ($)", min_value=0.0, value=0.22, step=0.01, format="%.2f")
-            actual_payout = st.number_input("Actual settlement payout ($; used only if settled)", min_value=0.0, value=0.0, step=0.01, format="%.2f")
-            last = st.number_input("Last traded price ($)", min_value=0.0, max_value=1.0, value=0.41, step=0.01, format="%.2f")
-            market_value = st.number_input("Open market value ($)", min_value=0.0, value=0.09, step=0.01, format="%.2f")
-            displayed_return = st.text_input("Displayed return from Kalshi", value="-6%")
-            status = st.selectbox("Position status", ["open", "settled"])
-            position_snapshot_at = st.text_input("Position screenshot date/time (ET)", value="2026-12-06")
-            model_snapshot_at = st.text_input("Forecast snapshot date/time (ET)", placeholder="Leave blank if unavailable")
-            notes = st.text_input("Notes (optional)")
-            model_name = st.text_input("Forecast model (leave blank if not preserved)", placeholder="lamp_obs or empirical_gfs")
-            model_yes = st.text_input("Model YES probability (%)", placeholder="e.g. 31.4")
-            market_yes = st.text_input("Market YES probability (%)", placeholder="e.g. 46.0")
-            blended_yes = st.text_input("Blended YES probability (%)", placeholder="e.g. 38.7")
-            blended_no = st.text_input("Blended NO probability (%)", placeholder="e.g. 61.3")
-            edge_pp = st.text_input("Edge (percentage points)", placeholder="e.g. 6.3")
-            ev = st.text_input("Expected value per $1", placeholder="e.g. 0.115")
-            recommended = st.text_input("Model-recommended scaled stake ($)", placeholder="e.g. 35")
-            ticker = st.text_input("Kalshi contract ticker (if known)")
-            submitted = st.form_submit_button("Save executed bet")
-        if submitted:
-            is_settled = status == "settled"
-            record = {
-                "position_id": f"{target.isoformat()}-{contract}-{side}",
-                "target_date": target.isoformat(), "market": market, "contract": contract,
-                "side": side, "contracts": contracts, "avg_entry_price": avg, "cost": cost,
-                "payout_if_right": payout, "actual_payout": actual_payout if is_settled else None,
-                "realized_pnl": round(actual_payout - cost, 2) if is_settled else None,
-                "last_traded_price": last if not is_settled else None,
-                "market_value": market_value if not is_settled else 0.0,
-                "scaled_actual_stake": round(cost * 100, 2), "bankroll_scale": 100,
-                "model_name": model_name.strip(),
-                "model_yes_probability": float(model_yes) / 100 if model_yes.strip() else None,
-                "market_yes_probability": float(market_yes) / 100 if market_yes.strip() else None,
-                "blended_yes_probability": float(blended_yes) / 100 if blended_yes.strip() else None,
-                "blended_no_probability": float(blended_no) / 100 if blended_no.strip() else None,
-                "edge_percentage_points": float(edge_pp) if edge_pp.strip() else None,
-                "expected_value_per_dollar": float(ev) if ev.strip() else None,
-                "recommended_scaled_stake": float(recommended) if recommended.strip() else None,
-                "contract_ticker": ticker.strip(), "course_project_bet": True,
-                "model_snapshot_at_et": model_snapshot_at.strip(), "position_snapshot_at_et": position_snapshot_at,
-                "course_email_status": "not_recorded",
-                "unrealized_pnl": round(market_value - cost, 2) if not is_settled else 0.0,
-                "displayed_return": displayed_return, "status": status,
-                "source": "Manually transcribed Kalshi position", "notes": notes,
-            }
-            positions.add_position(record, POSITION_LOG)
-            st.success("Kalshi bet saved to the project ledger.")
-            st.rerun()
+        st.info("No positions are recorded in this ledger.")
+    st.info("The executed sample is frozen. Reconcile verified settlements in the existing ledger; do not append new positions.")
+
 
 
 try:

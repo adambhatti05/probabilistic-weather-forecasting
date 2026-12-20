@@ -1,6 +1,6 @@
 # Kalshi Bet Ledger
 
-This is the project-wide record of executed Kalshi positions used for the Columbia ORCA E2500 forecasting project. These are project bets, not hypothetical recommendations.
+This is the project-wide record of executed Kalshi positions used for the Columbia ORCA E2500 forecasting project. These are project bets, not hypothetical recommendations. The executed sample was frozen on December 19, 2026. The [closeout](../docs/betting_closeout.md) and CSV are the current source of truth.
 
 ## Bankroll convention
 
@@ -15,7 +15,7 @@ The actual Kalshi account is tracked at its real dollar amounts. For project com
 
 - `kalshi_positions.csv`: one row per executed position, including entry/mark data and any forecast context preserved at the time.
 - `no_bet_decisions.csv`: one row per market date on which the dashboard returned a valid-market NO BET recommendation; these are decision records, not positions.
-- Future entries should be appended, not overwritten. Update the current market mark and settlement fields as the position evolves, preserving historical entry and forecast values.
+- Do not append new executions after closeout. Update only independently verified settlement or mark fields for existing rows, preserving entry and forecast values.
 
 ## Data conventions
 
@@ -38,9 +38,9 @@ This separate log records valid-market decisions where no side passed the strate
 | Dec 15 | KXHIGHNY-26DEC15 | lamp_obs | NO BET | 45% blended win probability below 50% minimum; subsequently executed as a manual override. |
 | Dec 17 | KXHIGHNY-26DEC17 | lamp_obs | NO BET | Valid market and forecast; closest candidate 47.5% blended win probability below 50% minimum; later refresh qualified NO 45–46°F and position executed. |
 
-The machine-readable record is `no_bet_decisions.csv`. Update it for future NO BET decisions without adding them to the executed-position ledger or changing official-submission counts.
+The machine-readable record is `no_bet_decisions.csv`. Preserve this decision record; it does not count toward the executed-position or official-submission totals.
 
-## Position history (updated December 16, 2026)
+## Position history (closeout, December 19, 2026)
 
 | Target date | Side / bracket | Actual cost | Scaled stake | Settlement payout | Actual P&L | Status |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -51,12 +51,11 @@ The machine-readable record is `no_bet_decisions.csv`. Update it for future NO B
 | Dec 10 | NO / 51–52°F | $0.36 | $36 | $0.73 | +$0.37 | Settled win |
 | Dec 11 | NO / 49–50°F | $0.36 | $36 | $0.00 | -$0.36 | Settled loss |
 | Dec 15 | NO / 64–65°F | $0.59 | $59 | $0.00 | -$0.59 | Settled loss — manual override |
-| Dec 16 | NO / 57–58°F | $0.58 | $58 | Pending | Pending | Open — qualifying recommendation |
-| Dec 17 | NO / 45–46°F | $1.99 | $199 | Pending | Pending | Open — qualifying recommendation, size override |
+| Dec 16 | NO / 57–58°F | $0.57 | $57 | $0.00 | -$0.57 | Settled loss |
+| Dec 17 | NO / 45–46°F | $1.99 | $199 | $2.52 | +$0.53 | Settled win — size override |
+| Dec 19 | NO / 40–41°F | $0.65 | $65 | Pending | Pending | Open |
 
-**Seven of nine positions are settled:** $2.86 actual cost / $286 scaled stake; $2.59 actual payout / $259 scaled payout; **-$0.27 actual realized P&L / -$27 scaled realized P&L**. Record: 2 wins, 5 losses, 2 open. Total committed cost including open positions: $5.43 actual / $543 scaled, subject to fee reconciliation. Realized ROI: -9.4% on actual settled cost. The 100× figures are reporting scale only, not additional money deposited or risked.
-
-The Dec 12 Kalshi history screenshot confirms the Dec 11 settlement: 0.95 NO contracts, $0.36 total cost, $0.00 settlement payout, and -$0.36 (-100%) return. Its earlier Dec 10 portfolio mark (-$0.02 / -4%) was pre-settlement only and is not the final result.
+**Nine of ten positions settled:** $5.42 actual cost ($542 reference), $5.11 payout ($511 reference), **−$0.31 realized P&L (−$31 reference)**, 3 wins and 6 losses, ROI −5.72%. Total executed cost $6.07 ($607 reference). December 19 remains open, last recorded value $0.62 from the December 18 snapshot; unrealized P&L −$0.03. No current mark or final payout is inferred.
 
 ## Preserved decision snapshots
 
@@ -67,11 +66,15 @@ The Dec 12 Kalshi history screenshot confirms the Dec 11 settlement: 0.95 NO con
 
 - **Dec 15:** lamp_obs; Dec 14 23:23:13 EST; model NO 62.9%, market NO 27.0%, blended NO 45.0%, executable NO quote $0.28, edge +17.0 pp, EV +$0.605 per dollar before fees, quarter-Kelly arithmetic $59 scaled. Dashboard returned NO BET; all 6 safety checks passed. Manual override executed: 2 contracts at $0.28, $0.56 cost plus $0.03 fees, $0.59 all-in, maximum payout $2.00, potential net profit $1.41. Dec 16 history screenshot confirms settlement payout $0.00 and realized loss $0.59.
 
-- **Dec 16:** lamp_obs; Dec 15 13:37:27 EST; model YES 23.2%, market YES 51.8%, blended NO 62.5%, executable NO quote $0.51, edge +11.5 pp, EV +$0.225 per dollar before fees, recommended scaled stake $58; all 8 safety checks passed. Dec 15 13:39 EST portfolio screenshot confirms $0.58 cost and $1.09 payout if right; Dec 16 detailed positions screenshot confirms 1.09 contracts, average price 52.75 cents, displayed cost $0.57, payout $1.09, last traded 10 cents, market value $0.11 and total return -$0.47 (-81%). Prior $0.58 all-in cost retained; exact fee breakdown unconfirmed. Settlement pending.
+- **Dec 16:** lamp_obs; Dec 15 13:37:27 EST; model YES 23.2%, market YES 51.8%, blended NO 62.5%, executable NO quote $0.51, edge +11.5 pp, EV +$0.225 per dollar before fees, recommended scaled stake $58; all 8 safety checks passed. Dec 15 13:39 EST portfolio screenshot confirms $0.58 cost and $1.09 payout if right; Dec 16 detailed positions screenshot confirms 1.09 contracts, average price 52.75 cents, displayed cost $0.57, payout $1.09, last traded 10 cents, market value $0.11 and total return -$0.47 (-81%). The December 18 settlement screenshot superseded this provisional cost: final $0.57 cost, zero payout, −$0.57 P&L; fees not separately confirmed.
 
-- **Dec 17:** Earlier Dec 16 12:35:02 EST snapshot returned NO BET; later 17:06:19 EST snapshot qualified NO 45–46°F with all 8 checks passed, model YES 11.1%, market YES 22.6%, blended NO 83.2%, NO quote $0.77, edge +6.2 pp, EV +$0.080 per dollar, recommended scaled stake $66. Executed size differed: 2.52 contracts, 79.1-cent average price, displayed cost $1.99 ($199 scaled), payout $2.52, last traded 78 cents, market value $1.97 and displayed return -$0.03 (-1%). Fees unconfirmed; settlement pending.
+- **Dec 17:** Earlier Dec 16 12:35:02 EST snapshot returned NO BET; later 17:06:19 EST snapshot qualified NO 45–46°F with all 8 checks passed, model YES 11.1%, market YES 22.6%, blended NO 83.2%, NO quote $0.77, edge +6.2 pp, EV +$0.080 per dollar, recommended scaled stake $66. Executed size differed: 2.52 contracts, 79.1-cent average price, displayed cost $1.99 ($199 scaled), payout $2.52, last traded 78 cents, market value $1.97 and displayed return -$0.03 (-1%). The December 18 settlement screenshot confirms $1.99 cost and $2.52 payout, +$0.53 realized P&L; fees unconfirmed.
 
-## Screenshot reconciliation and limitations
+- **Dec 19:** lamp_obs; Dec 18 11:16:57 EST; model YES 30.5%, market YES 68.2%, blended NO 50.6%, NO quote 33¢, +17.6 pp edge and $65 recommended scaled stake. Actual displayed cost $0.65, potential payout $1.88; last recorded value $0.62. Settlement unverified.
+
+## Earlier screenshot reconciliation and limitations (historical marks only)
+
+The following preserves the chronology of provisional marks. It is superseded by the closeout table for settled cashflows.
 
 The later Dec 16 positions screenshot shows Dec 16 mark $0.16 and Dec 17 mark $1.97, totaling $2.13. Combined open cost on ledger $2.57 and mark-based unrealized P&L -$0.44; realized P&L -$0.27, combined -$0.71. Displayed individual returns -$0.41 and -$0.03 also sum to -$0.44; individual rounded cost/mark differences vary by a cent. Dec 17 execution cost is provisional pending fees.
 
@@ -83,4 +86,4 @@ At Dec 8 13:29 EST, the portfolio screenshot displays $0.99 total open-position 
 
 For Dec 8 and Dec 9, exact execution quantities, average fill prices and fees are not available from the portfolio screenshots. To retain numeric compatibility with the tracker, contracts are approximated using the rounded displayed payout and the avg_entry_price field contains implied all-in cost divided by displayed payout, not a verified fill price. The last_traded_price field uses the displayed NO chance as a mark proxy. Original decision-time executable quotes remain documented separately in the notes and decision snapshots. Replace estimates when detailed fill receipts are available. The earlier open-position screenshots did not always show individual returns; the latest Dec 16 detailed snapshot includes the displayed return.
 
-Course email confirmation and official eligibility remain separate from this ledger; do not count the nine positions as nine confirmed official course submissions.
+Course email confirmation and official eligibility remain separate from this ledger; do not count the ten executions as ten confirmed official course submissions.

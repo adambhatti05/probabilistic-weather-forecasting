@@ -70,22 +70,37 @@ def test_settled_positions_separate_realized_from_open_marks(tmp_path):
     assert summary["total_pnl"] == pytest.approx(.35)
 
 
-def test_repository_ledger_contains_all_six_reconciled_positions():
+def test_frozen_repository_ledger_contains_ten_reconciled_positions():
     path = Path(__file__).resolve().parents[1] / "bets" / "kalshi_positions.csv"
     frame = pt.load_positions(path)
-    assert len(frame) == 6
+    expected_dates = [f"2026-12-{d:02d}" for d in (6, 7, 8, 9, 10, 11, 15, 16, 17, 19)]
+    assert sorted(frame["target_date"]) == expected_dates
+    assert frame["position_id"].is_unique and frame["contract_ticker"].is_unique
+    assert frame["side"].eq("NO").all()
     summary = pt.position_summary(frame)
-    assert summary["cost"] == pytest.approx(2.27)
-    assert summary["scaled_actual_stake"] == pytest.approx(227)
-    assert summary["settled_positions"] == 5
-    assert summary["open_positions"] == 1
-    assert summary["wins"] == 2
-    assert summary["losses"] == 3
-    assert summary["actual_payout"] == pytest.approx(2.59)
-    assert summary["realized_pnl"] == pytest.approx(.68)
-    assert summary["market_value"] == pytest.approx(.34)
-    assert summary["unrealized_pnl"] == pytest.approx(-.02)
-    assert summary["total_pnl"] == pytest.approx(.66)
+    assert summary["cost"] == pytest.approx(6.07)
+    assert summary["scaled_actual_stake"] == pytest.approx(607)
+    # The last event is still pending as of closeout. Allow a subsequent
+    # verified settlement without requiring the frozen sample to change.
+    prior = frame[frame["target_date"] != "2026-12-19"]
+    prior_summary = pt.position_summary(prior)
+    assert prior_summary["settled_positions"] == 9
+    assert prior_summary["wins"] == 3
+    assert prior_summary["losses"] == 6
+    assert prior_summary["actual_payout"] == pytest.approx(5.11)
+    assert prior_summary["settled_cost"] == pytest.approx(5.42)
+    assert prior_summary["realized_pnl"] == pytest.approx(-.31)
+    assert prior_summary["settled_roi"] == pytest.approx(-.31 / 5.42)
+    last = frame.loc[frame["target_date"] == "2026-12-19"].iloc[0]
+    assert last["cost"] == pytest.approx(.65)
+    if last["status"] == "open":
+        assert summary["open_positions"] == 1
+        assert pd.isna(last["actual_payout"]) and pd.isna(last["realized_pnl"])
+        assert summary["market_value"] == pytest.approx(last["market_value"])
+        assert summary["unrealized_pnl"] == pytest.approx(last["market_value"] - .65)
+    else:
+        assert last["status"] == "settled" and summary["settled_positions"] == 10
+        assert last["realized_pnl"] == pytest.approx(last["actual_payout"] - .65)
     dec6 = frame.loc[frame["target_date"] == "2026-12-06"].iloc[0]
     assert dec6["contract_ticker"] == "KXHIGHNY-26DEC06-T54"
     dec10 = frame.loc[frame["target_date"] == "2026-12-10"].iloc[0]

@@ -4,6 +4,7 @@ Every book, clock, forecast and HTTP answer here is synthetic. Nothing in
 this file talks to Kalshi or to a weather service.
 """
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -380,6 +381,8 @@ def run_app(snapshot, tmp_path, monkeypatch, weight=STRATEGY.market_weight):
     monkeypatch.setattr(data, "load_snapshot", lambda *args: snapshot)
     (tmp_path / "strategy.local.json").write_text(json.dumps({"market_weight": weight}))
     app = AppTest.from_file(APP, default_timeout=30).run()
+    if snapshot.mode == "Historical replay":
+        app.selectbox[0].set_value("Historical replay").run()
     app.button[0].click().run()
     return app
 
@@ -388,8 +391,8 @@ def page_text(app):
     return "\n".join(str(e.value) for e in [*app.markdown, *app.caption, *app.info, *app.warning, *app.error])
 
 
-def test_page_shows_the_recommendation_with_ticker_link_and_explanations(snapshot, tmp_path, monkeypatch):
-    view = blended(snapshot)
+def test_historical_page_shows_selection_with_ticker_and_explanations(snapshot, tmp_path, monkeypatch):
+    view = replace(blended(snapshot), mode="Historical replay")
     app = run_app(view, tmp_path, monkeypatch)
     card = data.recommendation(view, STRATEGY)
     app.radio[0].set_value("Betting Recommendations").run()
@@ -398,7 +401,9 @@ def test_page_shows_the_recommendation_with_ticker_link_and_explanations(snapsho
     for needle in (f"BUY {card['side']} · {card['label']}", f"`{card['ticker']}`", "December 09, 2026", card["why"],
                    "not a guarantee"):
         assert needle in text, needle
-    assert any("8 of 8 passed" in block.label for block in app.expander)
+    assert "Historical replay · research only" in text
+    assert not any("Live-market safety checks" in block.label for block in app.expander)
+    assert not any(b.label == "Generate manual email draft" for b in app.button)
     shown = {m.label: m.value for m in app.metric}
     assert shown["Model YES"] == f"{card['model_yes']:.1%}" and shown["Market YES"] == f"{card['market_yes']:.1%}"
     assert shown["Blended YES"] == f"{card['blend_yes']:.1%}" and shown["Blended NO"] == f"{card['blend_no']:.1%}"
@@ -419,14 +424,16 @@ def test_page_shows_the_recommendation_with_ticker_link_and_explanations(snapsho
     assert probs["Kalshi"].eq(card["url"]).all() and prices["Kalshi"].eq(card["url"]).all()
 
 
-def test_page_says_no_bet_and_hides_the_card_when_the_market_is_closed(snapshot, tmp_path, monkeypatch):
-    book = snapshot.raw_markets.assign(status="closed")
+@pytest.mark.parametrize("market_status", ["active", "closed"])
+def test_live_page_hides_card_and_drafts_after_project_closeout(snapshot, tmp_path, monkeypatch, market_status):
+    book = snapshot.raw_markets.assign(status=market_status)
     monkeypatch.setattr(data.ds, "fetch_kalshi_markets", lambda *a, **kw: book)
     app = run_app(blended(snapshot), tmp_path, monkeypatch)
     app.radio[0].set_value("Betting Recommendations").run()
     assert not app.exception
-    assert "NO BET — Market unavailable, closed, stale, or forecast unavailable." in app.error[0].value
-    assert "Kalshi status: closed" in app.error[0].value
+    assert not app.error
+    assert "Live recommendations and new email drafts are closed" in page_text(app)
+    assert not app.dataframe and not app.text_area
     assert not [m for m in app.metric if m.label == "Suggested stake"] and not app.get("link_button")
     assert not [b for b in app.button if b.label == "Generate manual email draft"]
 

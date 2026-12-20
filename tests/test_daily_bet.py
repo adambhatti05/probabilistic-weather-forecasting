@@ -341,3 +341,11 @@ def test_late_settlement_retains_the_record_and_flags_course_totals(tmp_path):
     settled = db.settle_log(log, markets)
     assert settled.iloc[0]["settlement_eligibility"] == "late" and len(settled) == 1
     assert "Excluded from course totals" in db.log_summary(settled, Strategy())
+
+
+def test_closeout_disallows_new_official_proposals(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(db, "BETS_DIR", str(tmp_path / "bets"))
+    monkeypatch.setattr(db, "run_workflow", lambda *args: pytest.fail("New official workflow started after closeout"))
+    db.main(["--date", "2026-12-20"])
+    assert "No new official proposals" in capsys.readouterr().out
+    assert not (tmp_path / "bets").exists()
