@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parent
 PROCESSED = Path(PROCESSED_DATA_DIR)
 PRIVATE = Path(BETS_DIR)
 POSITION_LOG = ROOT / "bets" / "kalshi_positions.csv"
-SECTIONS = ("Daily Overview", "Temperature Probabilities", "Kalshi Market Comparison",
-            "Betting Recommendations", "Course Submission Tracker", "Bet Tracker", "Model Performance", "Final Presentation")
+SECTIONS = ("Final Presentation", "Daily Overview", "Temperature Probabilities", "Kalshi Market Comparison",
+            "Betting Recommendations", "Bet Tracker", "Model Performance")
 TEAL, NAVY, GOLD = "#147268", "#183440", "#a86420"
 DATA_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError)
 
@@ -787,19 +787,17 @@ def main():
             note.caption(f"Loaded · {pd.Timestamp(target):%a %b %d} · {db.kalshi_event_ticker(KALSHI_SERIES_TICKER, target)}"
                          + (f". Also open · {others} (switch off automatic to load it)." if others else "."))
     snap = st.session_state.get("snapshot")
-    if section == SECTIONS[0]:
+    if section == "Daily Overview":
         overview(snap, target, now.date())
-    elif section == SECTIONS[1]:
+    elif section == "Temperature Probabilities":
         probabilities(snap, target, mode)
-    elif section == SECTIONS[2]:
+    elif section == "Kalshi Market Comparison":
         market_comparison(snap, strategy)
-    elif section == SECTIONS[3]:
+    elif section == "Betting Recommendations":
         recommendations(snap, strategy, strategy_source, demo=live)
-    elif section == SECTIONS[4]:
-        tracker(strategy)
-    elif section == SECTIONS[5]:
+    elif section == "Bet Tracker":
         bet_ledger()
-    else:
+    elif section == "Model Performance":
         performance()
 
 
@@ -809,7 +807,7 @@ def bet_ledger():
     summary = positions.position_summary(frame)
     st.subheader("Kalshi bet ledger")
     st.caption("Executed sample frozen December 19, 2026. The final open position remains pending until verified settlement.")
-    st.caption("Actual Kalshi positions used in the ORCA project dataset. Settled cashflows and open-position marks are reported separately. Course email submissions are tracked separately under Course Submission Tracker.")
+    st.caption("Actual Kalshi positions used in the ORCA project dataset. Settled cashflows and open-position marks are reported separately. Official course email submissions are separate from this executed-position ledger.")
     a, b, c, d, e, f = st.columns(6)
     a.metric("Total actual cost", f"${summary['cost']:.2f}")
     b.metric("Settled payouts", f"${summary['actual_payout']:.2f}")
