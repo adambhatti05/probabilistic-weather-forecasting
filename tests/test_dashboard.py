@@ -243,12 +243,11 @@ def test_dashboard_sections_with_data(snapshot, tmp_path, monkeypatch):
     for section in ["Temperature Probabilities", "Kalshi Market Comparison", "Betting Recommendations", "Model Performance"]:
         app.radio[0].set_value(section).run()
         assert not app.exception and not app.error, (section, [e.value for e in app.error])
-        if section == "Betting Recommendations":
-            assert any("Live recommendations and new email drafts are closed" in e.value for e in app.info)
-            assert not app.dataframe and not app.text_area
+        assert len(app.dataframe) >= 1
+        if section == "Betting Recommendations":  # betting phase closed: a live demonstration, never a draft
+            assert any("Live demonstration" in e.value for e in app.info)
+            assert [m for m in app.metric if m.label == "Suggested stake"] and not app.text_area
             assert not any(b.label == "Generate manual email draft" for b in app.button)
-        else:
-            assert len(app.dataframe) >= 1
     app.radio[0].set_value("Course Submission Tracker").run()
     assert app.metric[0].value == "0 / 5" and not app.checkbox
     assert not (tmp_path / "bets/bet_log.csv").exists()
