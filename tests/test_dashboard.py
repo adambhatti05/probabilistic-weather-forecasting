@@ -243,13 +243,14 @@ def test_dashboard_sections_with_data(snapshot, tmp_path, monkeypatch):
     for section in ["Temperature Probabilities", "Kalshi Market Comparison", "Betting Recommendations", "Model Performance"]:
         app.radio[0].set_value(section).run()
         assert not app.exception and not app.error, (section, [e.value for e in app.error])
-        assert len(app.dataframe) >= 1
         if section == "Betting Recommendations":
-            button = next(b for b in app.button if b.label == "Generate manual email draft")
-            button.click().run()
-            assert "Our probability" in app.text_area[0].value
+            assert any("Live recommendations and new email drafts are closed" in e.value for e in app.info)
+            assert not app.dataframe and not app.text_area
+            assert not any(b.label == "Generate manual email draft" for b in app.button)
+        else:
+            assert len(app.dataframe) >= 1
     app.radio[0].set_value("Course Submission Tracker").run()
-    assert app.metric[0].value == "0 / 5" and not app.checkbox[0].value
+    assert app.metric[0].value == "0 / 5" and not app.checkbox
     assert not (tmp_path / "bets/bet_log.csv").exists()
 
 
@@ -275,5 +276,7 @@ def test_bet_ledger_view_is_separate_from_course_submission_tracker(snapshot, tm
     app.radio[0].set_value("Bet Tracker").run()
     assert not app.exception and not app.error
     assert "Kalshi bet ledger" in [x.value for x in app.subheader]
-    assert "Actual cost" in [x.label for x in app.metric]
+    assert "Total actual cost" in [x.label for x in app.metric]
+    assert any("executed sample is frozen" in x.value for x in app.info)
+    assert not any(b.label == "Save executed bet" for b in app.button)
     assert not (tmp_path / "bets/bet_log.csv").exists()

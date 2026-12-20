@@ -475,6 +475,11 @@ def main(argv=None):
         parser.error("--record requires the actual --sent-at date and time")
     if not args.record and any(x is not None for x in (args.sent_at, args.price, args.stake)):
         parser.error("--sent-at, --price and --stake require --record")
+    # Closeout freezes new official proposals while preserving historical
+    # rehearsals, settlement and recording of an already-sent email.
+    if not (args.rehearsal or args.record or args.settle):
+        print("Project betting phase closed December 19, 2026. No new official proposals.")
+        return
     folder = bets_dir(args.rehearsal)
     with workflow_lock(folder):
         run_workflow(args, folder)
