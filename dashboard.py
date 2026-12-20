@@ -408,7 +408,8 @@ def recommendations(snap, strategy, source, demo=False):
     card = data.recommendation(snap, strategy)
     if card and (state in ("actionable", "demo") or historical):
         recommendation_card(card, strategy, historical, demo=state == "demo")
-    st.caption(f"Ranking at {local_time(snap.decision)}" + ("" if historical else f" · {quote_caption(snap)}"))
+    quoted = "" if historical else f" · {quote_caption(snap)}"
+    st.caption(f"Ranking at {local_time(snap.decision)}" + (quoted.split(" · Five-minute window")[0] + "." if demo else quoted))
     strategy_caption(strategy, source)
     if log is not None and not historical:
         pace = data.pacing(log, snap.target, strategy)
@@ -753,8 +754,9 @@ def main():
     if section == "Final Presentation":
         presentation(*betting.load_strategy())
         return
-    st.info("Project betting phase closed December 19, 2026. No new positions. Betting Recommendations still shows what the "
-            "model would pick on the live market, as a demonstration that is never recorded.")
+    if not (section == "Betting Recommendations" and mode == "Live market"):  # that page carries its own, longer notice
+        st.info("Project betting phase closed December 19, 2026. No new positions. Betting Recommendations still shows what the "
+                "model would pick on the live market, as a demonstration that is never recorded.")
     strategy, strategy_source = betting.load_strategy()
     db.check_strategy(strategy)
     selection = (auto, manual, mode, strategy, model_name)
